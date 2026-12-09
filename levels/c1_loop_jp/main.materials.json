@@ -75,6 +75,29 @@
       {}
     ]
   },
+  "c1_col_wall": {
+    "name": "c1_col_wall",
+    "mapTo": "c1_col_wall",
+    "class": "Material",
+    "persistentId": "0e4cdd29-9070-59ee-8eb9-967690b9eb66",
+    "version": 1.5,
+    "groundType": "C1_GUARDRAIL",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.45,
+          0.46,
+          0.48,
+          1
+        ],
+        "roughnessFactor": 0.6,
+        "metallicFactor": 0.25
+      },
+      {},
+      {},
+      {}
+    ]
+  },
   "c1_tunnel_wall": {
     "name": "c1_tunnel_wall",
     "mapTo": "c1_tunnel_wall",

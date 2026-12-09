@@ -59,6 +59,7 @@ def check_required_files(rep: ValidationReport) -> None:
         ROOT_DIR / "CREDITS.md",
         LEVEL_DIR / "info.json",
         LEVEL_DIR / "main.materials.json",
+        LEVEL_DIR / "groundModels" / "c1_guardrail.json",
         LEVEL_DIR / "map.json",
     ]
     missing = [p for p in required if not p.is_file()]
@@ -98,6 +99,32 @@ def load_materials(rep: ValidationReport) -> set[str]:
                         rel_tex = tpath[len("/levels/c1_loop_jp/") :]
                         if not (LEVEL_DIR / rel_tex).is_file():
                             rep.err(f"マテリアル '{key}' の {tex_key} が存在しません: {tpath}")
+    col_wall = data.get("c1_col_wall")
+    if not isinstance(col_wall, dict):
+        rep.err("main.materials.json に衝突壁用マテリアル 'c1_col_wall' が定義されていません")
+    elif col_wall.get("groundType") != "C1_GUARDRAIL":
+        rep.err(
+            f"マテリアル 'c1_col_wall' の groundType が 'C1_GUARDRAIL' ではありません: {col_wall.get('groundType')}"
+        )
+
+    gm_path = LEVEL_DIR / "groundModels" / "c1_guardrail.json"
+    if gm_path.is_file():
+        try:
+            gm_data = json.loads(gm_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            rep.err(f"groundModels/c1_guardrail.json の JSON パースに失敗しました: {exc}")
+        else:
+            gm = gm_data.get("C1_GUARDRAIL")
+            if not isinstance(gm, dict):
+                rep.err("groundModels/c1_guardrail.json に 'C1_GUARDRAIL' が定義されていません")
+            else:
+                sf = float(gm.get("staticFrictionCoefficient", 999.0))
+                slf = float(gm.get("slidingFrictionCoefficient", 999.0))
+                if sf > 0.4 or slf > 0.25:
+                    rep.err(
+                        f"C1_GUARDRAIL の摩擦係数が高すぎます (static={sf} <= 0.4, sliding={slf} <= 0.25)"
+                    )
+
     rep.ok(f"main.materials.json 検証 OK ({len(data)} マテリアル定義)")
     return mat_names
 

@@ -36,3 +36,36 @@
    - 古い `.cdae` キャッシュ 20ファイルを削除し、`D:\BeamNG.drive\current\mods\beamng_jp_c1_loop.zip`（62ファイル、`5.503 MB`）へデプロイ完了（`DEPLOY_RC=0`）。
 5. **GitHub リモート設定・初回コミット＆プッシュ**:
    - リモート `origin` に `https://github.com/danbakod/BeamNG-JP_shutoko-C1.git` を設定し、`main` ブランチへ初回公開。
+
+
+---
+
+## 追記: 壁こすり時の乗り上げ・壁貫通・壁上/壁外走行バグの修正
+
+### 現象と原因分析
+実機スクリーンショット（掘割区間・高架区間付近で壁こすり中に車両が宙に浮き、壁の上面に乗って見た目壁を貫通・壁外走行できる現象）を調査した結果、以下の4点が複合していたことが判明しました。
+1. **セクター境界の内部エンドキャップ**: 8セクターの接続部に進行方向と直交するキャップ面（`cap_start=is_first, cap_end=is_last`）が入っており、壁こすり時にタイヤ・バンパーが引っ掛かって跳ね上がる要因になっていた。
+2. **壁面摩擦の過大設定**: BeamNG 本体の `art/groundmodels.json` において `CONCRETE` は `ASPHALT`（`static=0.98, sliding=0.70`）のエイリアスであり、壁に接触した回転タイヤがグリップして垂直壁を登っていた。
+3. **`Colmesh-1` 外壁の高さ不足 (`1.30m`)**: 見た目の防音壁 (`1.48m`)・掘割擁壁 (`5.20m`)・トンネル壁 (`5.20m`) より `Colmesh-1` の外壁が低く上面が平坦だったため、1.30m に乗った車両が見た目壁を突き抜けて壁上・壁外を走行できた。
+4. **断面ズレと T-junction**: 見た目 Wビームガードレール前面 (`±10.36m`) と `Colmesh-1` (`±10.50m`) の 14cm ズレ、および路面と壁下端の T字接合・未溶接頂点が存在していた。
+
+### 変更対象ファイルと修正内容
+1. [tools/generate_c1_greybox.py](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/tools/generate_c1_greybox.py)
+   - `MeshBuilder` に `weld_vertices=True` モード（0.1mm 精度の重複頂点結合）を追加し、`Colmesh-1` 生成へ適用。
+   - `add_colmesh_profile_segment` を新規実装し、内部キャップ無し・T-junctionゼロの **12辺水密マニフォールド断面**（`24 tris/seg`）へ刷新。
+   - 衝突壁内面を見た目ガードレール前面 `±10.36m` (`half_w - 0.14`) に一致させ、壁高さを高架 **`2.8m`** / 掘割 (`trench`)・トンネル (`tunnel`) **`5.2m`**（トンネル天井含む） / 中央分離帯 **`1.45m`** へ引き上げ。
+   - 衝突壁専用マテリアル `c1_col_wall` (`groundType: "C1_GUARDRAIL"`) を `main.materials.json` へ追加し、`levels/c1_loop_jp/groundModels/c1_guardrail.json`（`staticFrictionCoefficient: 0.25`, `slidingFrictionCoefficient: 0.14`, `collisiontype: "METAL"`）を生成。
+2. [tools/validate_mod.py](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/tools/validate_mod.py)
+   - `groundModels/c1_guardrail.json` の必須存在チェック、および `c1_col_wall` の `groundType == "C1_GUARDRAIL"` と摩擦係数上限（`static <= 0.4`, `sliding <= 0.25`）検査を追加。
+3. [docs/PHYSICS_AND_OPTIMIZATION.md](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/docs/PHYSICS_AND_OPTIMIZATION.md)
+   - ルール P2 / P3 / P5 を水密12辺マニフォールド・高さ仕様・`C1_GUARDRAIL` 低摩擦仕様に合わせて更新。
+
+### 検証結果
+1. `python tools/generate_c1_greybox.py`
+   - 全セクター正常生成。`Colmesh-1` は全セクター 24 tris/seg（最大 `sector_03_hamasakibashi` で **`6,120 tris`** / 溶接後 `3,072 vertices`、予算 `8,000 tris` 以下）。
+2. `python tools/validate_mod.py`
+   - **`PASS=6, WARN=0, FAIL=0`**（25 マテリアル、25 PNG、道路セクター 8、景観プロップ 12、退化三角形 0、法線反転 0）。
+3. `.dae` `Colmesh-1` 単体検査
+   - 全8セクターの `Colmesh-1` 使用マテリアルが `['c1_asphalt_road', 'c1_col_wall']` のみであることを確認。
+4. `python tools/build_mod_zip.py --deploy "D:\BeamNG.drive\current\mods"`
+   - 古い `.cdae` キャッシュ 20 ファイルを削除し、`D:\BeamNG.drive\current\mods\beamng_jp_c1_loop.zip`（63 ファイル、`5.295 MB`）へデプロイ完了。

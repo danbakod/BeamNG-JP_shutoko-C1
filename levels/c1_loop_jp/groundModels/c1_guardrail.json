@@ -1,0 +1,13 @@
+{
+  "C1_GUARDRAIL": {
+    "staticFrictionCoefficient": 0.25,
+    "slidingFrictionCoefficient": 0.14,
+    "hydrodynamicFriction": 0,
+    "stribeckVelocity": 0.5,
+    "strength": 1,
+    "roughnessCoefficient": 0,
+    "defaultDepth": 0,
+    "collisiontype": "METAL",
+    "skidMarks": false
+  }
+}

@@ -251,14 +251,25 @@ def build_resampled_loop(data: dict[str, Any]) -> tuple[list[dict[str, Any]], di
 class MeshBuilder:
     """法線方向チェック付きの三角形メッシュビルダー。"""
 
-    def __init__(self) -> None:
+    def __init__(self, weld_vertices: bool = False) -> None:
         self.positions: list[Vec3] = []
         self.normals: list[Vec3] = []
         self.uvs: list[Vec2] = []
+        self._weld_vertices = weld_vertices
+        self._pos_map: dict[tuple[int, int, int], int] = {}
         # material_name -> list of (v_idx, n_idx, uv_idx) triples
         self.tris_by_mat: dict[str, list[tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, int, int]]]] = {}
 
     def _add_pos(self, p: Vec3) -> int:
+        if self._weld_vertices:
+            key = (round(p[0] * 10000), round(p[1] * 10000), round(p[2] * 10000))
+            existing = self._pos_map.get(key)
+            if existing is not None:
+                return existing
+            idx = len(self.positions)
+            self._pos_map[key] = idx
+            self.positions.append(p)
+            return idx
         self.positions.append(p)
         return len(self.positions) - 1
 
@@ -419,6 +430,86 @@ def add_extruded_box_segment(
         )
 
 
+def add_colmesh_profile_segment(
+    mb: MeshBuilder,
+    sa: dict[str, Any],
+    sb: dict[str, Any],
+    half_w: float,
+    wall_t: float,
+    deck_t: float,
+    uv_vr_a: float,
+    uv_vr_b: float,
+    uv_vw_a: float,
+    uv_vw_b: float,
+) -> None:
+    """
+    水密・T-junctionゼロの12辺マニフォールド断面として Colmesh-1 を生成する。
+    セクター境界の内部エンドキャップは一切出力せず、タイヤ引っ掛かりや壁登りを防ぐ。
+    """
+    col_inner_u = half_w - 0.14  # 10.36m: 見た目Wビームガードレール前面と一致
+    col_outer_u = half_w + wall_t  # 11.00m
+    col_med_half = 0.36
+    col_med_h = 1.45  # 防眩板(1.36m)を覆い中央乗り上げを防止
+    tunnel_roof_top = 5.8
+
+    struct_type = sa["structure"]
+    col_wall_h = 5.2 if struct_type in ("trench", "tunnel") else 2.8
+
+    r_avg = v_norm(v_add(sa["R"], sb["R"]))
+    u_avg = v_norm(v_add(sa["U"], sb["U"]))
+
+    def add_strip(
+        u0: float,
+        v0: float,
+        u1: float,
+        v1: float,
+        mat: str,
+        exp_normal: Vec3,
+        uv_u0: float,
+        uv_u1: float,
+        uv_v0: float,
+        uv_v1: float,
+    ) -> None:
+        mb.add_quad(
+            mat,
+            cross_point(sa, u0, v0),
+            cross_point(sa, u1, v1),
+            cross_point(sb, u1, v1),
+            cross_point(sb, u0, v0),
+            (uv_u0, uv_v0),
+            (uv_u1, uv_v0),
+            (uv_u1, uv_v1),
+            (uv_u0, uv_v1),
+            exp_normal,
+        )
+
+    # 共通: 路面＋中央分離帯 (5辺, 10 tris/seg)
+    add_strip(-col_inner_u, 0.0, -col_med_half, 0.0, "c1_asphalt_road", u_avg, 0.0, 0.5, uv_vr_a, uv_vr_b)
+    add_strip(-col_med_half, 0.0, -col_med_half, col_med_h, "c1_col_wall", v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
+    add_strip(-col_med_half, col_med_h, col_med_half, col_med_h, "c1_col_wall", u_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
+    add_strip(col_med_half, col_med_h, col_med_half, 0.0, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
+    add_strip(col_med_half, 0.0, col_inner_u, 0.0, "c1_asphalt_road", u_avg, 0.5, 1.0, uv_vr_a, uv_vr_b)
+
+    if struct_type != "tunnel":
+        # elevated / trench 外壁＋床板下面 (7辺, 14 tris/seg)
+        add_strip(col_inner_u, 0.0, col_inner_u, col_wall_h, "c1_col_wall", v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
+        add_strip(col_inner_u, col_wall_h, col_outer_u, col_wall_h, "c1_col_wall", u_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
+        add_strip(col_outer_u, col_wall_h, col_outer_u, -deck_t, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
+        add_strip(col_outer_u, -deck_t, -col_outer_u, -deck_t, "c1_col_wall", v_scale(u_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
+        add_strip(-col_outer_u, -deck_t, -col_outer_u, col_wall_h, "c1_col_wall", v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
+        add_strip(-col_outer_u, col_wall_h, -col_inner_u, col_wall_h, "c1_col_wall", u_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
+        add_strip(-col_inner_u, col_wall_h, -col_inner_u, 0.0, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
+    else:
+        # tunnel 内側天井＋外殻 (7辺, 14 tris/seg)
+        add_strip(col_inner_u, 0.0, col_inner_u, 5.2, "c1_col_wall", v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
+        add_strip(col_inner_u, 5.2, -col_inner_u, 5.2, "c1_col_wall", v_scale(u_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
+        add_strip(-col_inner_u, 5.2, -col_inner_u, 0.0, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
+        add_strip(col_outer_u, tunnel_roof_top, col_outer_u, -deck_t, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
+        add_strip(col_outer_u, -deck_t, -col_outer_u, -deck_t, "c1_col_wall", v_scale(u_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
+        add_strip(-col_outer_u, -deck_t, -col_outer_u, tunnel_roof_top, "c1_col_wall", v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
+        add_strip(-col_outer_u, tunnel_roof_top, col_outer_u, tunnel_roof_top, "c1_col_wall", u_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
+
+
 def build_sector_meshes(
     samples: list[dict[str, Any]],
     seg_indices: list[int],
@@ -428,24 +519,22 @@ def build_sector_meshes(
     1セクター分の 3 メッシュを生成する:
     - visual_a1000: 高精細見た目メッシュ
     - visual_a100:  遠景用軽量 LOD メッシュ (2ステップ間引き)
-    - colmesh:      「車を食わない」連続ソリッド Colmesh-1
+    - colmesh:      水密・非凹凸連続ソリッド Colmesh-1 (頂点溶接済み)
     """
-    half_w = float(profile["total_width_m"]) * 0.5  # 8.5m
+    half_w = float(profile["total_width_m"]) * 0.5  # 10.5m
     wall_t = float(profile["outer_wall_thickness_m"])  # 0.5m
     wall_h = float(profile["outer_wall_height_m"])  # 1.3m
-    med_w = float(profile["median_width_m"])  # 0.8m
-    med_h = float(profile["median_wall_height_m"])  # 0.9m
     deck_t = float(profile["deck_thickness_m"])  # 0.6m
 
     n_all = len(samples)
     vis = MeshBuilder()
     lod = MeshBuilder()
-    col = MeshBuilder()
+    col = MeshBuilder(weld_vertices=True)
 
     uv_pitch_road = 16.0  # 16m でテクスチャV=1ループ
     uv_pitch_wall = 8.0
 
-    for pos_i, idx in enumerate(seg_indices):
+    for idx in seg_indices:
         sa = samples[idx]
         sb = samples[(idx + 1) % n_all]
         s_a = sa["s_m"]
@@ -455,9 +544,6 @@ def build_sector_meshes(
         vr_b = s_b / uv_pitch_road
         vw_a = s_a / uv_pitch_wall
         vw_b = s_b / uv_pitch_wall
-
-        is_first = pos_i == 0
-        is_last = pos_i == len(seg_indices) - 1
 
         # 1) Visual: 路面＋高架床板
         add_extruded_box_segment(
@@ -657,37 +743,11 @@ def build_sector_meshes(
                         include_top=False,
                     )
 
-        # 2) Colmesh-1: 連続ソリッド・非凹凸衝突メッシュ（支柱や溝ゼロ、重複底面省略）
-        add_extruded_box_segment(
+        # 2) Colmesh-1: 水密12辺マニフォールド・低摩擦壁・内部キャップなし
+        add_colmesh_profile_segment(
             col, sa, sb,
-            -half_w - wall_t, half_w + wall_t, -deck_t, 0.0,
-            mat_top="c1_asphalt_road", mat_sides="c1_barrier_wall",
-            cap_start=is_first, cap_end=is_last,
-            uv_v_a=vr_a, uv_v_b=vr_b,
-        )
-        add_extruded_box_segment(
-            col, sa, sb,
-            -half_w - wall_t, -half_w, 0.0, wall_h,
-            mat_top="c1_barrier_wall", mat_sides="c1_barrier_wall",
-            cap_start=is_first, cap_end=is_last,
-            uv_v_a=vw_a, uv_v_b=vw_b,
-            include_bottom=False,
-        )
-        add_extruded_box_segment(
-            col, sa, sb,
-            half_w, half_w + wall_t, 0.0, wall_h,
-            mat_top="c1_barrier_wall", mat_sides="c1_barrier_wall",
-            cap_start=is_first, cap_end=is_last,
-            uv_v_a=vw_a, uv_v_b=vw_b,
-            include_bottom=False,
-        )
-        add_extruded_box_segment(
-            col, sa, sb,
-            -med_w * 0.5, med_w * 0.5, 0.0, med_h,
-            mat_top="c1_median_wall", mat_sides="c1_median_wall",
-            cap_start=is_first, cap_end=is_last,
-            uv_v_a=vw_a, uv_v_b=vw_b,
-            include_bottom=False,
+            half_w, wall_t, deck_t,
+            vr_a, vr_b, vw_a, vw_b,
         )
 
     # 3) LOD (visual_a100): 3ステップおきに間引いた軽量メッシュ
@@ -1138,6 +1198,9 @@ def generate_level_files(
             base_map="/levels/c1_loop_jp/art/textures/c1_wall_d.png",
             normal_map="/levels/c1_loop_jp/art/textures/c1_wall_n.png",
         ),
+        "c1_col_wall": make_pbr_mat(
+            "c1_col_wall", "C1_GUARDRAIL", [0.45, 0.46, 0.48, 1], 0.60, 0.25,
+        ),
         "c1_tunnel_wall": make_pbr_mat(
             "c1_tunnel_wall", "CONCRETE", [0.95, 0.95, 0.95, 1], 0.72, 0.0,
             base_map="/levels/c1_loop_jp/art/textures/c1_tunnel_d.png",
@@ -1239,6 +1302,22 @@ def generate_level_files(
         ),
     }
     write_json(LEVEL_DIR / "main.materials.json", materials_json)
+
+    # 1b) groundModels/c1_guardrail.json (壁登り防止用の低摩擦ガードレール物理モデル)
+    ground_models_json = {
+        "C1_GUARDRAIL": {
+            "staticFrictionCoefficient": 0.25,
+            "slidingFrictionCoefficient": 0.14,
+            "hydrodynamicFriction": 0,
+            "stribeckVelocity": 0.5,
+            "strength": 1,
+            "roughnessCoefficient": 0,
+            "defaultDepth": 0,
+            "collisiontype": "METAL",
+            "skidMarks": False,
+        }
+    }
+    write_json(LEVEL_DIR / "groundModels" / "c1_guardrail.json", ground_models_json)
 
     # 2) SpawnSpheres & info.json
     spawn_defs = data["spawn_points"]

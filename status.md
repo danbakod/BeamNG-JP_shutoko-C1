@@ -15,8 +15,12 @@
 
 ## 2. 現状 (完了事項 / TODOリスト)
 
-### 完了事項 (ワイド21m化・スポーン向き補正・PBR刷新・AIトラフィック・BeamMP対応)
-- [x] Gitリポジトリ初期化 (`main` ブランチ) ＆ リモート登録 (`https://github.com/danbakod/BeamNG-JP_shutoko-C1.git`)
+### 完了事項 (壁乗り上げ・貫通バグ修正 / ワイド21m化 / スポーン向き補正 / PBR刷新 / AI・BeamMP対応)
+- [x] Gitリポジトリ初期化 (`main` ブランチ) ＆ リモート登録 (`https://github.com/danbakod/BeamNG-JP_shutoko-C1.git`) および初回プッシュ
+- [x] **壁こすり時の乗り上げ・壁貫通・壁上/壁外走行バグの根本修正**（`tools/generate_c1_greybox.py`, `tools/validate_mod.py`, `docs/PHYSICS_AND_OPTIMIZATION.md`）
+  - **水密12辺マニフォールド `Colmesh-1` 化 + 頂点溶接**: 路面・中央分離帯・左右壁・外殻をT-junctionゼロの12辺連続閉断面（24 tris/seg）へ再構成し、セクター境界の内部エンドキャップを全廃
+  - **壁コリジョン高さ＆位置整合**: 見た目Wビームガードレール前面（`±10.36m`）にコリジョン内面を揃え、外壁高さを高架 **`2.8m`**・掘割(`trench`)/トンネル(`tunnel`) **`5.2m`**（天井含む）・中央 **`1.45m`** へ引き上げ（`Colmesh-1` 最大 `6,120 tris`）
+  - **壁登り防止・低摩擦 groundModel (`C1_GUARDRAIL`) 導入**: 高摩擦な `CONCRETE`（`ASPHALT` エイリアス, 摩擦 `0.98`）を衝突壁から外し、`levels/c1_loop_jp/groundModels/c1_guardrail.json`（静止摩擦 `0.25` / 動摩擦 `0.14` / `collisiontype: "METAL"`）＋専用マテリアル `c1_col_wall` を適用
 - [x] デュアルライセンス（`LICENSE-CODE`, `LICENSE-ASSETS`）および出典管理（`CREDITS.md`）整備
 - [x] コミュニティ開発ドキュメント（`README.md`, `CONTRIBUTING.md`, `docs/PHYSICS_AND_OPTIMIZATION.md`, `docs/LICENSING_AND_RIGHTS.md`, `docs/BEAMMP_SETUP.md`）および GitHub テンプレート整備
 - [x] 実寸・実標高ベース C1 閉ループ中心線データ作成（`data/c1_centerline.json`、総延長 `14,295.4 m`、8セクター分割、**全幅 `21.0m` / 1車線 `3.85m` × 2＋路肩**、スポーン地点6箇所）
@@ -26,12 +30,12 @@
   - 中央分離帯を **低い縁石 (`0.24m`) ＋ 2段金属ガードレール ＋ 支柱・スリム防眩板・オレンジ反射デリネータ** へ刷新
   - 外側壁を **下部コンクリート地覆 ＋ 立体金属Wビームガードレール（Normal/Roughness PBR）＋ アルミ防音壁パネル＆金属笠木** へ刷新、シェブロンは壁上へ移設し車道はみ出しゼロ
   - 街灯・門型案内標識ガントリー・高架T字橋脚・路面白線・AI Waypoint (`±4.90m`, `scale 4.1`)・沿道ビル離隔（`>= 22m`）をすべて 21.0m 幅へ整合
-- [x] **実機キャッシュ自動パージ付きデプロイ**: `build_mod_zip.py --deploy` で古い `.cdae` キャッシュ 20ファイルを削除し `D:\BeamNG.drive\current\mods\beamng_jp_c1_loop.zip` (`5.503 MB`) を配置完了
-- [x] 自動品質検証スクリプト合格（`tools/validate_mod.py` → `PASS=6, WARN=0, FAIL=0`、全点クリアランス・ビル非干渉検証も `0` エラー）
+- [x] **実機キャッシュ自動パージ付きデプロイ**: `build_mod_zip.py --deploy` で古い `.cdae` キャッシュ 20ファイルを削除し `D:\BeamNG.drive\current\mods\beamng_jp_c1_loop.zip` (`5.295 MB`, 63ファイル) を配置完了
+- [x] 自動品質検証スクリプト合格（`tools/validate_mod.py` → `PASS=6, WARN=0, FAIL=0`）
 
 ### 今後のTODO（次フェーズ）
-- [ ] **GitHub Actions CI ＆ リリース確認**: 初回プッシュ後、GitHub 上の Actions (`Validate and Build C1 Mod`) が緑で完了し Artifact ZIP がダウンロードできることを確認する
-- [ ] **21mワイド版・スポーン向き補正版の実機確認**: BeamNG.drive でマップを再ロードし、初期スポーンが左車線・順走（正面に緑看板表面）であることと、全周の広い道幅を確認する
+- [ ] **壁乗り上げ・貫通修正版の実機再検証**: BeamNG.drive でマップを再ロードし、掘割・高架・セクター継ぎ目の壁こすり時に乗り上げや貫通が起きないことを確認する
+- [ ] **今回の壁コリジョン修正を GitHub (`origin/main`) へコミット＆プッシュ**: 実機確認後に変更をコミット・プッシュし、Actions (`Validate and Build C1 Mod`) が緑で完了することを確認する
 - [ ] **JCT分合流・ランプの追加（フェーズ3）**: 江戸橋・京橋・汐留・浜崎橋・一ノ橋・谷町・三宅坂・竹橋・神田橋のランプ分岐/合流および AI 分岐ノード拡張
 
 ---
