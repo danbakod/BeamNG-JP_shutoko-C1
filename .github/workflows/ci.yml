@@ -1,0 +1,32 @@
+name: Validate and Build C1 Mod
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  validate-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate Mod Quality and Physics Rules
+        run: python tools/validate_mod.py
+
+      - name: Build Distributable Mod ZIP
+        run: python tools/build_mod_zip.py
+
+      - name: Upload Mod ZIP Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: beamng_jp_c1_loop
+          path: dist/beamng_jp_c1_loop.zip
+          if-no-files-found: error

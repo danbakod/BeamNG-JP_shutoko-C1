@@ -1,0 +1,53 @@
+{
+  "title": "Tokyo Shutoko C1 Loop (JP Community WIP)",
+  "description": "BeamNG日本語非公式コミュニティによる首都高速都心環状線(C1)マップMOD (MVPグレーボックス・総延長 約14.30km)。軽量設計・完全クリーンルーム開発・連続ソリッドColmesh-1による物理安定性・AIトラフィック(左側通行)・BeamMP対応。",
+  "authors": "BeamNG Japanese Unofficial Community Contributors",
+  "country": "Japan",
+  "roads": "Highway",
+  "biome": "Urban",
+  "size": [
+    5500,
+    5500
+  ],
+  "previews": [
+    "c1_preview.png"
+  ],
+  "defaultSpawnPointName": "spawn_edobashi_outer",
+  "spawnPoints": [
+    {
+      "translationId": "江戸橋JCT付近 (外回り)",
+      "objectname": "spawn_edobashi_outer",
+      "preview": "c1_preview.png"
+    },
+    {
+      "translationId": "江戸橋JCT付近 (内回り)",
+      "objectname": "spawn_edobashi_inner",
+      "preview": "c1_preview.png"
+    },
+    {
+      "translationId": "銀座東・掘割 (外回り)",
+      "objectname": "spawn_ginza_outer",
+      "preview": "c1_preview.png"
+    },
+    {
+      "translationId": "芝公園付近 (外回り)",
+      "objectname": "spawn_shibakoen_outer",
+      "preview": "c1_preview.png"
+    },
+    {
+      "translationId": "芝公園付近 (内回り)",
+      "objectname": "spawn_shibakoen_inner",
+      "preview": "c1_preview.png"
+    },
+    {
+      "translationId": "霞が関付近 (内回り)",
+      "objectname": "spawn_kasumigaseki_inner",
+      "preview": "c1_preview.png"
+    }
+  ],
+  "roadRules": {
+    "rightHandDrive": true,
+    "turnOnRed": false
+  },
+  "features": "Tokyo Shutoko C1 Loop, Anti-Snag Colmesh-1, 8-Sector Modular Architecture, AI Traffic (LHT 2+2 Lanes), BeamMP Ready"
+}

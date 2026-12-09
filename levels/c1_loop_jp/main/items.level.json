@@ -1,0 +1,2 @@
+{"name":"MissionGroup","class":"SimGroup","persistentId":"f7951e7b-c6ed-5fa0-8a2f-712a79a44171","enabled":true}
+{"name":"theLevelInfo","class":"LevelInfo","persistentId":"3ab48059-0d4f-560d-977f-46591ec81b83","__parent":"MissionGroup","desc":"Tokyo Shutoko C1 Loop - BeamNG JP Community","levelName":"c1_loop_jp","nearClip":0.1,"visibleDistance":3500,"visibleDistanceTeleport":3500,"decalBias":0.0015,"fogColor":[0.55,0.62,0.72,1],"fogDensity":0.00022,"fogAtmosphereHeight":400,"gravity":-9.81,"defaultAmbienceName":"AudioDefault","globalEnviromentMap":"BNG_Sky_02_cubemap"}

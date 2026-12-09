@@ -1,0 +1,8 @@
+{"name":"Sector_01_Edobashi","class":"SimGroup","persistentId":"1fd4426d-028f-5037-a413-a9b772495f42","__parent":"Sectors"}
+{"name":"Sector_02_Ginza_Shiodome","class":"SimGroup","persistentId":"dc805f05-8329-54dc-b7bc-81fd6431f5cd","__parent":"Sectors"}
+{"name":"Sector_03_Hamasakibashi","class":"SimGroup","persistentId":"c32e8caf-7789-5509-93e5-3dc980758117","__parent":"Sectors"}
+{"name":"Sector_04_Ichinohashi","class":"SimGroup","persistentId":"e39d35f1-02f6-5527-9f14-f7433e7056b1","__parent":"Sectors"}
+{"name":"Sector_05_Tanimachi_Kasumigaseki","class":"SimGroup","persistentId":"18d17879-08a4-5d08-9283-ab69533872b8","__parent":"Sectors"}
+{"name":"Sector_06_Miyakezaka","class":"SimGroup","persistentId":"3f42ef58-4f61-5cf8-91ef-6b7ae2e1f180","__parent":"Sectors"}
+{"name":"Sector_07_Takebashi","class":"SimGroup","persistentId":"48018f3c-587e-5fa5-9eec-6ba004f79a71","__parent":"Sectors"}
+{"name":"Sector_08_Kandabashi","class":"SimGroup","persistentId":"ac199eaa-19fe-57ac-9123-9ec5e13361d9","__parent":"Sectors"}

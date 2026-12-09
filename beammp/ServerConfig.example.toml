@@ -1,0 +1,23 @@
+# BeamMP サーバー設定テンプレート (首都高C1 JPコミュニティ版)
+# 実際のサーバーではこのファイルを ServerConfig.toml としてコピーし、AuthKey 等を設定してください。
+
+[General]
+# BeamMP Keymaster (https://keymaster.beammp.com/) で取得した AuthKey を入力
+AuthKey = "YOUR_BEAMMP_AUTH_KEY_HERE"
+Name = "BeamNG JP Community - Tokyo Shutoko C1 Loop"
+Description = "軽量・物理安定版 首都高C1ループ (外回り/内回り対応)"
+MaxPlayers = 16
+MaxCars = 2
+Port = 30814
+Private = false
+Debug = false
+
+# 重要: BeamNG サーバーが読み込むマップパス（大文字・小文字を厳密に一致させてください）
+Map = "/levels/c1_loop_jp/info.json"
+
+# Resources/Client/ 配下に dist/beamng_jp_c1_loop.zip をそのまま配置します（解凍不要）
+ResourceFolder = "Resources"
+LogChat = true
+SendErrors = true
+SendErrorsShowMessage = true
+Tags = "Freeroam,Japan,C1,Shutoko"

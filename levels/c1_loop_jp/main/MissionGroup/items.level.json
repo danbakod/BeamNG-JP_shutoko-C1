@@ -1,0 +1,4 @@
+{"name":"Environment","class":"SimGroup","persistentId":"8700d567-db36-562f-a3f0-6246a4ec11b6","__parent":"MissionGroup"}
+{"name":"PlayerDropPoints","class":"SimGroup","persistentId":"9f2dcac6-2682-5ea5-a8d0-1b6d78c2ea0d","__parent":"MissionGroup"}
+{"name":"AIWaypoints","class":"SimGroup","persistentId":"1a3a89f6-fe6f-5729-8f9a-7f1a694c48e1","__parent":"MissionGroup"}
+{"name":"Sectors","class":"SimGroup","persistentId":"1089feb1-7968-5cea-b7eb-4ad9cdb8b619","__parent":"MissionGroup"}

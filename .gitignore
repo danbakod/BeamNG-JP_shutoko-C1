@@ -1,0 +1,19 @@
+# Build artifacts
+dist/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# OS & Editor temporary files
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
+*.swp
+
+# Blender backup files
+*.blend1
+*.blend2
+*.blend3
