@@ -38,6 +38,7 @@
 - [x] **正式クレジット＆全体要件・ロードマップ仕様書 (`docs/ROADMAP_AND_SPEC.md`) 整備**
   - 企画/原案: `taku`、設計/主導: `danbako`、協力: `BeamNG日本語非公式` を `CREDITS.md`・`README.md`・`info.json`・`generate_c1_greybox.py` へ明記
   - 2026年時点ベース・収録対象路線・5PA＋初台ガレージ・200MB目標・工事通行止め・エキスパンション・夜景・AI/ナビUI要件を仕様書化
+- [x] **メンバー募集要項を `README.md` へ反映・公開準備完了**（2D/テクスチャ・3Dモデラー・WE(F11)担当・首都高考証＆テスター・技術/スクリプト担当の5ロールおよびクリーンルーム規約を明記）
 - [x] **実機キャッシュ自動パージ付きデプロイ**: `build_mod_zip.py --deploy` で古い `.cdae` キャッシュ 20ファイルを削除し `D:\BeamNG.drive\current\mods\beamng_jp_c1_loop.zip` (`5.295 MB`, 63ファイル) を配置完了
 - [x] 自動品質検証スクリプト合格（`tools/validate_mod.py` → `PASS=6, WARN=0, FAIL=0`）
 

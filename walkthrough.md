@@ -83,3 +83,14 @@
    - 設計・主導向けの要確認論点（C2大井〜葛西の経由ルート、広域32km×18km化に伴うワールド原点の大井〜平和島付近再配置、羽田連絡道＆辰巳PAの扱い）およびフェーズ計画を明記。
 3. [status.md](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/status.md)
    - 上記体制クレジットと次期フェーズ・要確認事項を反映。
+
+
+---
+
+## 追記: 制作メンバー募集要項の README.md 反映
+
+### 変更対象ファイルと作業内容
+1. [README.md](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/README.md)
+   - プロジェクト体制の重複を整理し、冒頭へ正式な **「【首都高MOD作成メンバー募集中】」** セクションを追加（全体構想・200MB目標・収録路線/PA・5つの募集ロール・クリーンルーム必須ルール・体制/連絡案内）。
+2. [status.md](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/status.md)
+   - 完了事項へメンバー募集要項の `README.md` 反映を記録。
