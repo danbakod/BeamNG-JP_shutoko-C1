@@ -25,6 +25,82 @@
       {}
     ]
   },
+  "c1_pa_asphalt": {
+    "name": "c1_pa_asphalt",
+    "mapTo": "c1_pa_asphalt",
+    "class": "Material",
+    "persistentId": "b1e2d195-5580-5b15-a8ad-8830dda0a6a8",
+    "version": 1.5,
+    "groundType": "ASPHALT",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "roughnessFactor": 1.0,
+        "metallicFactor": 0.0,
+        "baseColorMap": "/levels/c1_loop_jp/art/textures/c1_pa_asphalt_d.png",
+        "normalMap": "/levels/c1_loop_jp/art/textures/c1_pa_asphalt_n.png",
+        "roughnessMap": "/levels/c1_loop_jp/art/textures/c1_pa_asphalt_r.png"
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "c1_pa_parking": {
+    "name": "c1_pa_parking",
+    "mapTo": "c1_pa_parking",
+    "class": "Material",
+    "persistentId": "95f19505-1b32-5084-81a6-bb4928e24af9",
+    "version": 1.5,
+    "groundType": "ASPHALT",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "roughnessFactor": 1.0,
+        "metallicFactor": 0.0,
+        "baseColorMap": "/levels/c1_loop_jp/art/textures/c1_pa_parking_d.png",
+        "normalMap": "/levels/c1_loop_jp/art/textures/c1_pa_parking_n.png",
+        "roughnessMap": "/levels/c1_loop_jp/art/textures/c1_pa_parking_r.png"
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "c1_expansion_joint": {
+    "name": "c1_expansion_joint",
+    "mapTo": "c1_expansion_joint",
+    "class": "Material",
+    "persistentId": "7bee89c0-3eb2-574a-903e-cc8bf95b18b2",
+    "version": 1.5,
+    "groundType": "C1_EXPANSION_JOINT",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "roughnessFactor": 0.45,
+        "metallicFactor": 0.65,
+        "baseColorMap": "/levels/c1_loop_jp/art/textures/c1_joint_d.png"
+      },
+      {},
+      {},
+      {}
+    ]
+  },
   "c1_barrier_wall": {
     "name": "c1_barrier_wall",
     "mapTo": "c1_barrier_wall",
@@ -284,6 +360,90 @@
       {}
     ]
   },
+  "c1_roadwork_barricade": {
+    "name": "c1_roadwork_barricade",
+    "mapTo": "c1_roadwork_barricade",
+    "class": "Material",
+    "persistentId": "2979d6a3-440d-5e9b-815e-db53c6915e56",
+    "version": 1.5,
+    "groundType": "METAL",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "roughnessFactor": 0.45,
+        "metallicFactor": 0.2,
+        "baseColorMap": "/levels/c1_loop_jp/art/textures/c1_roadwork_barricade_d.png"
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "c1_roadwork_arrow": {
+    "name": "c1_roadwork_arrow",
+    "mapTo": "c1_roadwork_arrow",
+    "class": "Material",
+    "persistentId": "d1b27ff2-bc46-5a87-a384-84f9e1ef150a",
+    "version": 1.5,
+    "groundType": "METAL",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "roughnessFactor": 0.35,
+        "metallicFactor": 0.1,
+        "baseColorMap": "/levels/c1_loop_jp/art/textures/c1_roadwork_arrow_d.png",
+        "emissiveMap": "/levels/c1_loop_jp/art/textures/c1_roadwork_arrow_e.png",
+        "emissiveFactor": [
+          1.0,
+          0.85,
+          0.25
+        ]
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "c1_roadwork_sign": {
+    "name": "c1_roadwork_sign",
+    "mapTo": "c1_roadwork_sign",
+    "class": "Material",
+    "persistentId": "8b37eafa-8a23-5dec-8f5a-a330f97d7ebd",
+    "version": 1.5,
+    "groundType": "METAL",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "roughnessFactor": 0.4,
+        "metallicFactor": 0.1,
+        "baseColorMap": "/levels/c1_loop_jp/art/textures/c1_roadwork_sign_d.png",
+        "emissiveMap": "/levels/c1_loop_jp/art/textures/c1_roadwork_sign_d.png",
+        "emissiveFactor": [
+          0.22,
+          0.18,
+          0.12
+        ]
+      },
+      {},
+      {},
+      {}
+    ]
+  },
   "c1_viaduct_steel": {
     "name": "c1_viaduct_steel",
     "mapTo": "c1_viaduct_steel",
@@ -410,9 +570,9 @@
         "roughnessMap": "/levels/c1_loop_jp/art/textures/c1_bldg_glass_r.png",
         "emissiveMap": "/levels/c1_loop_jp/art/textures/c1_bldg_window_e.png",
         "emissiveFactor": [
-          0.28,
-          0.25,
-          0.18
+          0.42,
+          0.38,
+          0.28
         ]
       },
       {},
@@ -442,9 +602,9 @@
         "roughnessMap": "/levels/c1_loop_jp/art/textures/c1_bldg_concrete_r.png",
         "emissiveMap": "/levels/c1_loop_jp/art/textures/c1_bldg_window_e.png",
         "emissiveFactor": [
-          0.22,
-          0.2,
-          0.15
+          0.34,
+          0.3,
+          0.22
         ]
       },
       {},
@@ -472,9 +632,9 @@
         "baseColorMap": "/levels/c1_loop_jp/art/textures/c1_bldg_mid_d.png",
         "emissiveMap": "/levels/c1_loop_jp/art/textures/c1_bldg_window_e.png",
         "emissiveFactor": [
-          0.18,
-          0.16,
-          0.12
+          0.28,
+          0.24,
+          0.18
         ]
       },
       {},

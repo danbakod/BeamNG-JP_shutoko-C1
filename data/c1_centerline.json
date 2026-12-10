@@ -3,9 +3,9 @@
   "map_id": "c1_loop_jp",
   "description": "首都高速都心環状線(C1) 外回り順・実寸実標高ベース中心線制御点 (国土地理院公開座標・数値標高モデルの概念を参考に独自配置)",
   "origin": {
-    "name": "Imperial Palace Center (Reference Origin)",
-    "lat": 35.6852,
-    "lon": 139.7528,
+    "name": "Tokyo Bay / Oi Center (Shared Network Origin)",
+    "lat": 35.6000,
+    "lon": 139.7500,
     "elevation_offset_m": 0.0
   },
   "road_profile": {

@@ -1,19 +1,62 @@
 {
-  "title": "Tokyo Shutoko C1 Loop (JP Community WIP)",
-  "description": "BeamNG日本語非公式コミュニティによる首都高速都心環状線(C1)マップMOD (MVPグレーボックス・総延長 約14.30km)。軽量設計・完全クリーンルーム開発・連続ソリッドColmesh-1による物理安定性・AIトラフィック(左側通行)・BeamMP対応。",
+  "title": "Tokyo Shutoko Network (JP Community WIP)",
+  "description": "BeamNG日本語非公式コミュニティによる首都高速ネットワークマップMOD (2026年時点構想・総延長 約143.8km)。C1・C2(大井〜葛西)・湾岸線・K1横羽/K3狩場・11号台場・K5大黒・4号新宿・1号羽田＆連絡道、5大PA＋初台ガレージ、夜景、エキスパンション、AI・BeamMP対応。",
   "authors": "Concept: taku / Lead: danbako / BeamNG JP Unofficial Community",
   "country": "Japan",
   "roads": "Highway",
   "biome": "Urban",
   "size": [
-    5500,
-    5500
+    44000,
+    44000
   ],
   "previews": [
     "c1_preview.png"
   ],
-  "defaultSpawnPointName": "spawn_edobashi_outer",
+  "minimap": [
+    {
+      "file": "minimap/c1_minimap.png",
+      "size": [
+        44000,
+        44000
+      ],
+      "offset": [
+        -22000,
+        22000
+      ]
+    }
+  ],
+  "defaultSpawnPointName": "spawn_daikoku_pa",
   "spawnPoints": [
+    {
+      "translationId": "大黒PA (K5大黒線・湾岸線)",
+      "objectname": "spawn_daikoku_pa",
+      "preview": "c1_preview.png"
+    },
+    {
+      "translationId": "初台ICガレージ (4号新宿線)",
+      "objectname": "spawn_hatsudai_garage",
+      "preview": "c1_preview.png"
+    },
+    {
+      "translationId": "芝浦PA (11号台場線)",
+      "objectname": "spawn_shibaura_pa",
+      "preview": "c1_preview.png"
+    },
+    {
+      "translationId": "辰巳PA (湾岸線・辰巳JCT)",
+      "objectname": "spawn_tatsumi_pa",
+      "preview": "c1_preview.png"
+    },
+    {
+      "translationId": "平和島PA (1号羽田線)",
+      "objectname": "spawn_heiwajima_pa",
+      "preview": "c1_preview.png"
+    },
+    {
+      "translationId": "大井PA (湾岸線B)",
+      "objectname": "spawn_oi_pa",
+      "preview": "c1_preview.png"
+    },
     {
       "translationId": "江戸橋JCT付近 (外回り)",
       "objectname": "spawn_edobashi_outer",
@@ -49,5 +92,5 @@
     "rightHandDrive": true,
     "turnOnRed": false
   },
-  "features": "Tokyo Shutoko C1 Loop, Anti-Snag Colmesh-1, 8-Sector Modular Architecture, AI Traffic (LHT 2+2 Lanes), BeamMP Ready"
+  "features": "Tokyo Shutoko Full Network (2026 Era), 5 PA + Hatsudai Garage, Anti-Snag Colmesh-1, Expansion Joints, AI Traffic (LHT), BeamMP Ready"
 }

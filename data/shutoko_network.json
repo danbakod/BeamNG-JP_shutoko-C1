@@ -1,0 +1,214 @@
+{
+  "schema_version": "2.0",
+  "era_year": 2026,
+  "origin": {
+    "name": "Tokyo Bay / Oi Center (Shared Network Origin)",
+    "lat": 35.6000,
+    "lon": 139.7500,
+    "elevation_offset_m": 0.0
+  },
+  "routes": [
+    {
+      "id": "r1_haneda",
+      "display_name": "1号羽田線 (浜崎橋JCT〜芝浦〜平和島〜昭和島〜大師)",
+      "width_m": 21.0,
+      "sample_spacing_m": 15.0,
+      "lanes_per_dir": 2,
+      "color_rgb": [235, 110, 85],
+      "control_points": [
+        {"name": "r1_hamasakibashi", "lat": 35.6478, "lon": 139.7580, "elev_m": 12.5, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "r1_shibaura", "lat": 35.6395, "lon": 139.7540, "elev_m": 14.5, "bank_deg": -1.5, "structure": "elevated"},
+        {"name": "r1_tennozu", "lat": 35.6245, "lon": 139.7495, "elev_m": 14.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "r1_oi", "lat": 35.6110, "lon": 139.7475, "elev_m": 13.5, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "r1_heiwajima", "lat": 35.5855, "lon": 139.7435, "elev_m": 12.5, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "r1_showajima", "lat": 35.5685, "lon": 139.7440, "elev_m": 12.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "r1_haneda", "lat": 35.5515, "lon": 139.7445, "elev_m": 10.5, "bank_deg": 1.0, "structure": "elevated"},
+        {"name": "r1_daishi", "lat": 35.5368, "lon": 139.7385, "elev_m": 12.0, "bank_deg": 0.0, "structure": "elevated"}
+      ]
+    },
+    {
+      "id": "k1_k3_yokohane_kariba",
+      "display_name": "K1横羽線＆K3狩場線 (大師〜生麦〜金港〜石川町〜本牧)",
+      "width_m": 21.0,
+      "sample_spacing_m": 15.0,
+      "lanes_per_dir": 2,
+      "color_rgb": [245, 168, 64],
+      "control_points": [
+        {"name": "k1_daishi_start", "lat": 35.5335, "lon": 139.7345, "elev_m": 12.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "k1_asada", "lat": 35.5120, "lon": 139.7080, "elev_m": 13.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "k1_namamugi", "lat": 35.4955, "lon": 139.6795, "elev_m": 14.0, "bank_deg": -1.5, "structure": "elevated"},
+        {"name": "k1_koyasu", "lat": 35.4830, "lon": 139.6540, "elev_m": 13.5, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "k1_kinko", "lat": 35.4660, "lon": 139.6310, "elev_m": 14.0, "bank_deg": 2.0, "structure": "elevated"},
+        {"name": "k1_yokohama_park", "lat": 35.4445, "lon": 139.6385, "elev_m": 12.5, "bank_deg": 1.5, "structure": "elevated"},
+        {"name": "k3_ishikawacho", "lat": 35.4365, "lon": 139.6445, "elev_m": 13.5, "bank_deg": 2.0, "structure": "elevated"},
+        {"name": "k3_shinyamashita", "lat": 35.4385, "lon": 139.6585, "elev_m": 15.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "k3_honmoku", "lat": 35.4372, "lon": 139.6675, "elev_m": 18.0, "bank_deg": 0.0, "structure": "elevated"}
+      ]
+    },
+    {
+      "id": "b_wangan",
+      "display_name": "B 湾岸線 (葛西JCT〜辰巳〜有明〜大井〜羽田トンネル〜大黒〜本牧JCT)",
+      "width_m": 25.0,
+      "sample_spacing_m": 15.0,
+      "lanes_per_dir": 3,
+      "color_rgb": [65, 185, 255],
+      "control_points": [
+        {"name": "b_kasai_east", "lat": 35.6490, "lon": 139.8620, "elev_m": 15.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "b_kasai", "lat": 35.6495, "lon": 139.8555, "elev_m": 15.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "b_tatsumi", "lat": 35.6435, "lon": 139.8145, "elev_m": 14.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "b_shinonome", "lat": 35.6365, "lon": 139.8020, "elev_m": 14.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "b_ariake", "lat": 35.6320, "lon": 139.7865, "elev_m": 14.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "b_daiba", "lat": 35.6225, "lon": 139.7695, "elev_m": 8.0, "bank_deg": 0.0, "structure": "trench"},
+        {"name": "b_oi_pa", "lat": 35.6115, "lon": 139.7565, "elev_m": 10.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "b_oi_jct", "lat": 35.6030, "lon": 139.7545, "elev_m": 12.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "b_tokai", "lat": 35.5815, "lon": 139.7565, "elev_m": 10.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "b_haneda_tun_n", "lat": 35.5615, "lon": 139.7625, "elev_m": -12.0, "bank_deg": 0.0, "structure": "tunnel"},
+        {"name": "b_haneda_tun_s", "lat": 35.5435, "lon": 139.7685, "elev_m": -12.0, "bank_deg": 0.0, "structure": "tunnel"},
+        {"name": "b_ukishima", "lat": 35.5245, "lon": 139.7715, "elev_m": 12.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "b_higashiogishima", "lat": 35.5025, "lon": 139.7400, "elev_m": 15.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "b_tsurumi_tsubasa", "lat": 35.4730, "lon": 139.6995, "elev_m": 32.0, "bank_deg": 0.0, "structure": "bridge"},
+        {"name": "b_daikoku", "lat": 35.4620, "lon": 139.6805, "elev_m": 18.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "b_bay_bridge", "lat": 35.4535, "lon": 139.6745, "elev_m": 36.0, "bank_deg": 0.0, "structure": "bridge"},
+        {"name": "b_honmoku", "lat": 35.4360, "lon": 139.6725, "elev_m": 18.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "b_honmoku_south", "lat": 35.4328, "lon": 139.6722, "elev_m": 18.0, "bank_deg": 0.0, "structure": "elevated"}
+      ]
+    },
+    {
+      "id": "r11_daiba",
+      "display_name": "11号台場線 (芝浦JCT〜芝浦PA〜レインボーブリッジ〜有明JCT)",
+      "width_m": 21.0,
+      "sample_spacing_m": 15.0,
+      "lanes_per_dir": 2,
+      "color_rgb": [235, 110, 210],
+      "control_points": [
+        {"name": "r11_start", "lat": 35.6388, "lon": 139.7568, "elev_m": 15.5, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "r11_shibaura_pa", "lat": 35.6365, "lon": 139.7595, "elev_m": 19.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "r11_rainbow", "lat": 35.6365, "lon": 139.7665, "elev_m": 34.0, "bank_deg": 0.0, "structure": "bridge"},
+        {"name": "r11_daiba_e", "lat": 35.6345, "lon": 139.7765, "elev_m": 24.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "r11_end", "lat": 35.6328, "lon": 139.7832, "elev_m": 15.5, "bank_deg": 0.0, "structure": "elevated"}
+      ]
+    },
+    {
+      "id": "k5_daikoku",
+      "display_name": "K5大黒線 (生麦JCT〜大黒PA〜大黒JCT)",
+      "width_m": 21.0,
+      "sample_spacing_m": 15.0,
+      "lanes_per_dir": 2,
+      "color_rgb": [185, 130, 255],
+      "control_points": [
+        {"name": "k5_start", "lat": 35.4930, "lon": 139.6805, "elev_m": 14.5, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "k5_daikoku_n", "lat": 35.4795, "lon": 139.6820, "elev_m": 20.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "k5_daikoku_pa", "lat": 35.4700, "lon": 139.6815, "elev_m": 15.5, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "k5_end", "lat": 35.4648, "lon": 139.6808, "elev_m": 17.5, "bank_deg": 0.0, "structure": "elevated"}
+      ]
+    },
+    {
+      "id": "r_tokai_branch",
+      "display_name": "1号羽田線 東海JCT湾岸分岐線 (昭和島JCT〜東海JCT)",
+      "width_m": 17.0,
+      "sample_spacing_m": 15.0,
+      "lanes_per_dir": 2,
+      "color_rgb": [250, 140, 120],
+      "control_points": [
+        {"name": "tokai_start", "lat": 35.5705, "lon": 139.7462, "elev_m": 12.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "tokai_mid", "lat": 35.5750, "lon": 139.7505, "elev_m": 11.2, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "tokai_end", "lat": 35.5795, "lon": 139.7545, "elev_m": 10.5, "bank_deg": 0.0, "structure": "elevated"}
+      ]
+    },
+    {
+      "id": "k6_kawasaki",
+      "display_name": "K6川崎線・羽田連絡道 (大師JCT〜殿町〜川崎浮島JCT)",
+      "width_m": 21.0,
+      "sample_spacing_m": 15.0,
+      "lanes_per_dir": 2,
+      "color_rgb": [110, 225, 195],
+      "control_points": [
+        {"name": "k6_start", "lat": 35.5342, "lon": 139.7405, "elev_m": 12.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "k6_tonomachi", "lat": 35.5315, "lon": 139.7545, "elev_m": 12.5, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "k6_end", "lat": 35.5262, "lon": 139.7685, "elev_m": 12.0, "bank_deg": 0.0, "structure": "elevated"}
+      ]
+    },
+    {
+      "id": "r4_shinjuku",
+      "display_name": "4号新宿線 (初台ICガレージ〜西新宿〜外苑〜三宅坂JCT)",
+      "width_m": 21.0,
+      "sample_spacing_m": 15.0,
+      "lanes_per_dir": 2,
+      "color_rgb": [245, 220, 75],
+      "control_points": [
+        {"name": "r4_hatsudai", "lat": 35.6812, "lon": 139.6860, "elev_m": 18.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "r4_hatsudai_garage", "lat": 35.6817, "lon": 139.6870, "elev_m": 18.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "r4_nishishinjuku", "lat": 35.6845, "lon": 139.6925, "elev_m": 18.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "r4_yoyogi", "lat": 35.6815, "lon": 139.7045, "elev_m": 16.5, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "r4_gaien", "lat": 35.6780, "lon": 139.7215, "elev_m": 15.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "r4_akasaka_n", "lat": 35.6795, "lon": 139.7355, "elev_m": 12.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "r4_miyakezaka_end", "lat": 35.6800, "lon": 139.7398, "elev_m": 9.0, "bank_deg": 0.0, "structure": "trench"}
+      ]
+    },
+    {
+      "id": "c2_central",
+      "display_name": "C2中央環状線 (大井JCT〜山手トンネル〜板橋〜江北〜小菅〜堀切〜葛西JCT)",
+      "width_m": 21.0,
+      "sample_spacing_m": 15.0,
+      "lanes_per_dir": 2,
+      "color_rgb": [110, 230, 120],
+      "control_points": [
+        {"name": "c2_oi_start", "lat": 35.6048, "lon": 139.7510, "elev_m": 10.5, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "c2_shinagawa", "lat": 35.6120, "lon": 139.7400, "elev_m": -12.0, "bank_deg": 0.0, "structure": "tunnel"},
+        {"name": "c2_gotanda", "lat": 35.6260, "lon": 139.7180, "elev_m": -14.0, "bank_deg": 0.0, "structure": "tunnel"},
+        {"name": "c2_ohashi", "lat": 35.6505, "lon": 139.6845, "elev_m": -10.0, "bank_deg": 0.0, "structure": "tunnel"},
+        {"name": "c2_tomigaya", "lat": 35.6680, "lon": 139.6875, "elev_m": -14.0, "bank_deg": 0.0, "structure": "tunnel"},
+        {"name": "c2_nishishinjuku", "lat": 35.6845, "lon": 139.6925, "elev_m": -14.0, "bank_deg": 0.0, "structure": "tunnel"},
+        {"name": "c2_nakano_chojabashi", "lat": 35.7020, "lon": 139.6895, "elev_m": -14.0, "bank_deg": 0.0, "structure": "tunnel"},
+        {"name": "c2_kumanocho", "lat": 35.7365, "lon": 139.7085, "elev_m": 12.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "c2_itabashi", "lat": 35.7475, "lon": 139.7165, "elev_m": 14.5, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "c2_oji_n", "lat": 35.7580, "lon": 139.7385, "elev_m": 15.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "c2_kohoku", "lat": 35.7670, "lon": 139.7745, "elev_m": 15.5, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "c2_kosuge", "lat": 35.7580, "lon": 139.8195, "elev_m": 15.5, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "c2_horikiri", "lat": 35.7475, "lon": 139.8265, "elev_m": 15.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "c2_hirai", "lat": 35.7120, "lon": 139.8445, "elev_m": 14.5, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "c2_seishincho", "lat": 35.6660, "lon": 139.8585, "elev_m": 15.0, "bank_deg": 0.0, "structure": "elevated"},
+        {"name": "c2_kasai_end", "lat": 35.6525, "lon": 139.8585, "elev_m": 15.0, "bank_deg": 0.0, "structure": "elevated"}
+      ]
+    }
+  ],
+  "jct_connections": [
+    {"id": "jct_hamasakibashi", "name": "浜崎橋JCT (C1〜1号羽田線)", "route_a": "c1", "cp_a": "hamasakibashi_jct", "side_a": -1, "route_b": "r1_haneda", "cp_b": "r1_hamasakibashi", "side_b": -1},
+    {"id": "jct_shibaura", "name": "芝浦JCT (1号羽田線〜11号台場線)", "route_a": "r1_haneda", "cp_a": "r1_shibaura", "side_a": -1, "offset_a_m": -75.0, "route_b": "r11_daiba", "cp_b": "r11_start", "side_b": -1},
+    {"id": "jct_ariake", "name": "有明JCT (11号台場線〜湾岸線B)", "route_a": "r11_daiba", "cp_a": "r11_end", "side_a": -1, "route_b": "b_wangan", "cp_b": "b_ariake", "side_b": 1},
+    {"id": "jct_showajima", "name": "昭和島JCT (1号羽田線〜東海分岐線)", "route_a": "r1_haneda", "cp_a": "r1_showajima", "side_a": -1, "route_b": "r_tokai_branch", "cp_b": "tokai_start", "side_b": -1},
+    {"id": "jct_tokai", "name": "東海JCT (東海分岐線〜湾岸線B)", "route_a": "r_tokai_branch", "cp_a": "tokai_end", "side_a": -1, "route_b": "b_wangan", "cp_b": "b_tokai", "side_b": 1},
+    {"id": "jct_daishi_yokohane", "name": "大師JCT直結 (1号羽田線〜K1横羽線)", "route_a": "r1_haneda", "cp_a": "r1_daishi", "side_a": -1, "route_b": "k1_k3_yokohane_kariba", "cp_b": "k1_daishi_start", "side_b": -1},
+    {"id": "jct_daishi_k6", "name": "大師JCT分岐 (1号羽田線〜K6川崎線)", "route_a": "r1_haneda", "cp_a": "r1_daishi", "side_a": -1, "offset_a_m": -90.0, "route_b": "k6_kawasaki", "cp_b": "k6_start", "side_b": -1},
+    {"id": "jct_ukishima", "name": "川崎浮島JCT (K6川崎線〜湾岸線B)", "route_a": "k6_kawasaki", "cp_a": "k6_end", "side_a": -1, "route_b": "b_wangan", "cp_b": "b_ukishima", "side_b": 1},
+    {"id": "jct_namamugi", "name": "生麦JCT (K1横羽線〜K5大黒線)", "route_a": "k1_k3_yokohane_kariba", "cp_a": "k1_namamugi", "side_a": -1, "route_b": "k5_daikoku", "cp_b": "k5_start", "side_b": -1},
+    {"id": "jct_daikoku", "name": "大黒JCT (K5大黒線〜湾岸線B)", "route_a": "k5_daikoku", "cp_a": "k5_end", "side_a": -1, "route_b": "b_wangan", "cp_b": "b_daikoku", "side_b": 1},
+    {"id": "jct_honmoku", "name": "本牧JCT (K3狩場線〜湾岸線B)", "route_a": "k1_k3_yokohane_kariba", "cp_a": "k3_honmoku", "side_a": 1, "route_b": "b_wangan", "cp_b": "b_honmoku", "side_b": 1},
+    {"id": "jct_oi", "name": "大井JCT (湾岸線B〜C2中央環状線)", "route_a": "b_wangan", "cp_a": "b_oi_jct", "side_a": 1, "route_b": "c2_central", "cp_b": "c2_oi_start", "side_b": -1},
+    {"id": "jct_nishishinjuku", "name": "西新宿JCT連絡 (4号新宿線〜C2山手トンネル)", "route_a": "r4_shinjuku", "cp_a": "r4_nishishinjuku", "side_a": 1, "route_b": "c2_central", "cp_b": "c2_tomigaya", "side_b": 1},
+    {"id": "jct_miyakezaka", "name": "三宅坂JCT (4号新宿線〜C1)", "route_a": "r4_shinjuku", "cp_a": "r4_miyakezaka_end", "side_a": -1, "route_b": "c1", "cp_b": "miyakezaka_jct", "side_b": -1, "offset_b_m": 60.0},
+    {"id": "jct_kasai", "name": "葛西JCT (C2中央環状線〜湾岸線B)", "route_a": "c2_central", "cp_a": "c2_kasai_end", "side_a": -1, "route_b": "b_wangan", "cp_b": "b_kasai", "side_b": 1}
+  ],
+  "pa_and_garages": [
+    {"id": "pa_daikoku", "spawn_name": "spawn_daikoku_pa", "display_name": "大黒PA (K5大黒線・湾岸線)", "route": "k5_daikoku", "cp": "k5_daikoku_pa", "side": -1, "kind": "pa", "pad_w": 36.0, "pad_len": 140.0, "is_default": true},
+    {"id": "garage_hatsudai", "spawn_name": "spawn_hatsudai_garage", "display_name": "初台ICガレージ (4号新宿線)", "route": "r4_shinjuku", "cp": "r4_hatsudai_garage", "side": -1, "kind": "garage", "pad_w": 30.0, "pad_len": 95.0, "is_default": false},
+    {"id": "pa_shibaura", "spawn_name": "spawn_shibaura_pa", "display_name": "芝浦PA (11号台場線)", "route": "r11_daiba", "cp": "r11_shibaura_pa", "side": -1, "kind": "pa", "pad_w": 26.0, "pad_len": 100.0, "is_default": false},
+    {"id": "pa_tatsumi", "spawn_name": "spawn_tatsumi_pa", "display_name": "辰巳PA (湾岸線・辰巳JCT)", "route": "b_wangan", "cp": "b_tatsumi", "side": -1, "kind": "pa", "pad_w": 26.0, "pad_len": 105.0, "is_default": false},
+    {"id": "pa_heiwajima", "spawn_name": "spawn_heiwajima_pa", "display_name": "平和島PA (1号羽田線)", "route": "r1_haneda", "cp": "r1_heiwajima", "side": -1, "kind": "pa", "pad_w": 26.0, "pad_len": 105.0, "is_default": false},
+    {"id": "pa_oi", "spawn_name": "spawn_oi_pa", "display_name": "大井PA (湾岸線B)", "route": "b_wangan", "cp": "b_oi_pa", "side": -1, "kind": "pa", "pad_w": 28.0, "pad_len": 115.0, "is_default": false}
+  ],
+  "roadwork_closures": [
+    {"route": "c1", "cp": "edobashi_jct", "side": 1, "label": "6号向島線・1号上野線方面 通行止"},
+    {"route": "c1", "cp": "kyobashi_jct", "side": -1, "label": "KK線・白魚橋方面 通行止"},
+    {"route": "c1", "cp": "shiodome_jct", "side": -1, "label": "KK線・八重洲線方面 通行止"},
+    {"route": "c1", "cp": "ichinohashi_jct", "side": -1, "label": "2号目黒線方面 通行止"},
+    {"route": "c1", "cp": "tanimachi_jct", "side": -1, "label": "3号渋谷線方面 通行止"},
+    {"route": "c1", "cp": "takebashi_jct", "side": -1, "label": "5号池袋線方面 通行止"},
+    {"route": "b_wangan", "cp": "b_ukishima", "side": 1, "label": "アクアライン方面 通行止"},
+    {"route": "k1_k3_yokohane_kariba", "cp": "k1_kinko", "side": 1, "label": "K2三ツ沢線方面 通行止"},
+    {"route": "k1_k3_yokohane_kariba", "cp": "k3_ishikawacho", "side": 1, "label": "K3狩場西・保土ヶ谷方面 通行止"},
+    {"route": "c2_central", "cp": "c2_itabashi", "side": 1, "label": "5号池袋線・大宮方面 通行止"},
+    {"route": "c2_central", "cp": "c2_kohoku", "side": 1, "label": "S1川口線・東北道方面 通行止"},
+    {"route": "c2_central", "cp": "c2_horikiri", "side": 1, "label": "6号向島/三郷線方面 通行止"}
+  ]
+}

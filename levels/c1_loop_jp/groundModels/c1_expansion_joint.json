@@ -1,0 +1,13 @@
+{
+  "C1_EXPANSION_JOINT": {
+    "staticFrictionCoefficient": 0.88,
+    "slidingFrictionCoefficient": 0.62,
+    "hydrodynamicFriction": 0,
+    "stribeckVelocity": 3.5,
+    "strength": 1,
+    "roughnessCoefficient": 0.22,
+    "defaultDepth": 0,
+    "collisiontype": "RUMBLE_STRIP",
+    "skidMarks": false
+  }
+}

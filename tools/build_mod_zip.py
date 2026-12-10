@@ -22,7 +22,7 @@ import zipfile
 ROOT_DIR = Path(__file__).resolve().parent.parent
 LEVEL_DIR = ROOT_DIR / "levels" / "c1_loop_jp"
 DIST_ZIP = ROOT_DIR / "dist" / "beamng_jp_c1_loop.zip"
-MAX_ZIP_BYTES = 10 * 1024 * 1024  # 10MB 上限
+MAX_ZIP_BYTES = 220 * 1024 * 1024  # 220MB 上限 (目標200MB前後)
 
 
 def parse_args() -> argparse.Namespace:

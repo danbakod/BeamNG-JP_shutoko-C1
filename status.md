@@ -10,8 +10,8 @@
 - **目的**: Assetto Corsa「SRP」コンバート版等の課題（重い処理・ガードレールが車を食う物理バグ・権利関係の不透明さ）を解決し、**軽量・クリーンな権利関係・正しい物理判定**を備えた日本コミュニティ主導のオープンソース首都高マップMODを GitHub で共同開発・公開すること。
 - **技術スタック**:
   - **マップ / エンジン仕様**: BeamNG.drive ネイティブレベル構造（`info.json`, `map.json`, Materials v1.5 `main.materials.json`, NDJSON形式 `items.level.json`, Collada 1.4.1 `.dae` + `base00`/`start01`/`Colmesh-1`）
-  - **景観・プロップ生成**: `tools/scenery_builder.py`（共有プロップ12種 + PBR Normal/Roughness/Emissive プロシージャルPNG + `collisionType: "None"` 自動配置）
-  - **AI / マルチプレイ**: 左側通行（`roadRules.rightHandDrive: true`）＋ `BeamNGWaypoint`（716点）& `map.json`（16セグメント 2+2車線独立閉ループ）、BeamMPサーバー設定テンプレート（`beammp/ServerConfig.example.toml`）
+  - **景観・プロップ生成**: `tools/scenery_builder.py`（共有プロップ22種 + PBR Normal/Roughness/Emissive プロシージャルPNG + `collisionType: "None"` 自動配置）
+  - **AI / マルチプレイ**: 左側通行（`roadRules.rightHandDrive: true`）＋ `BeamNGWaypoint`（`6,461` 点、単一連結成分 `6,461 / 6,461`）& `map.json`（`106` セグメント、全線双方向C1到達）、BeamMPサーバー設定テンプレート（`beammp/ServerConfig.example.toml`）
   - **ビルド・検証ツール**: Python 3 標準ライブラリのみ（外部依存ゼロ）
   - **CI/CD**: GitHub Actions (`.github/workflows/ci.yml`)
   - **ライセンス**: デュアルライセンス（コード・ツール類: MIT / 3D・マップ・テクスチャアセット: CC BY-NC-SA 4.0）
@@ -20,8 +20,30 @@
 
 ## 2. 現状 (完了事項 / TODOリスト)
 
-### 完了事項 (壁乗り上げ・貫通バグ修正 / ワイド21m化 / スポーン向き補正 / PBR刷新 / AI・BeamMP対応)
-- [x] Gitリポジトリ初期化 (`main` ブランチ) ＆ リモート登録 (`https://github.com/danbakod/BeamNG-JP_shutoko-C1.git`) および初回プッシュ
+### 完了事項（最新 2026-12-10: R1〜R4 JCT・長大橋・PA/ガレージ・AI連結・品質検証 抜本改修）
+- [x] **R1: JCT空中ブツ切れ＆V字合流罠の根治**（`data/shutoko_network.json`, `tools/network_builder.py`）
+  - `data/shutoko_network.json`: 反転していた10箇所の `side_a`/`side_b` フラグ修正、`b_wangan` の葛西東 (`b_kasai_east`)・本牧南 (`b_honmoku_south`) 延伸による `jct_kasai` / `jct_honmoku` の緩曲線 `end_to_side` 合流化、`jct_daishi_k6`・`jct_shibaura`・`jct_miyakezaka` のオフセット設定、`r4_hatsudai_garage` 追加による初台ガレージの端はみ出し解消、`roadwork_closures` 重複整理。
+  - `tools/network_builder.py`: `build_open_route_samples` 構造伝播修正、`mark_open` 閉ループ誤判定廃止、45m接線一致ゴアフレア＋可変幅補間（`minR >= 36.9m`, 接続角 `0.00°`）、幾何クリアランス判定による本線＆ランプ双方の壁開口、`tunnel` 開口時の `Colmesh-1` 天井保持・T-junction解消、遷移断面・終端壁の完全水密化（奇数境界エッジ `0`、本線車道侵入 `0`）。
+- [x] **R2: 長大橋2主塔＋斜めケーブル刷新**（`tools/scenery_builder.py`）
+  - 旧 `idx % 20 == 10` 主塔乱立ループを廃止し、`_add_slanted_beam` ＋ 曲線桁3D座標逆変換により鶴見つばさ橋（中央1面A型タワー）、横浜ベイブリッジ（H型ツインタワー＋2面斜張）、レインボーブリッジ（H型ツインタワー＋懸垂＆補助ステイ）を各橋2基・計6基（`scale: [1,1,1]`, 間隔 `250..600m`）で出力。垂直ポールケーブルを完全排除。
+- [x] **R3: 5大PA・初台ICガレージ刷新**（`tools/scenery_builder.py`, `tools/network_builder.py`, `tools/generate_c1_greybox.py`）
+  - 専用プロシージャルPNG・マテリアル `c1_pa_asphalt`・`c1_pa_parking` を新設し、`c1_asphalt_road` を全6 PA/ガレージから完全排除。曲線本線サンプル追従押し出し＋面一シームにより湾曲PAの隙間・Zファイティングを解消し、PA棟・3連ガレージ棟・案内灯（12灯）を刷新。
+- [x] **R4: 統合配線・AI連結修正・`validate_mod.py` 強化・実機デプロイ**（`tools/generate_c1_greybox.py`, `tools/validate_mod.py`, `tools/build_mod_zip.py`）
+  - `tools/generate_c1_greybox.py`: 分割セクター（`sector_03`, `sector_06` の `_p2.dae`）含む `Colmesh-1 <= 8,000 tris` を維持し、`map.json` の双方向/クロスレーンランプ接続を修正（**`6,461 / 6,461` Waypoints 単一連結成分 & 全線双方向C1到達**）。
+  - `tools/validate_mod.py`: 全15 JCT・全18路線終端・`Colmesh-1` 水密性＆壁非侵入直接検証、長大橋3橋（各2基＋斜めケーブル）、6 PA専用マテリアル、AI単一連結成分検証を追加。
+  - **最新ビルド＆検証結果**（Python 3 標準ライブラリのみ・外部依存ゼロ）:
+    - `python tools/generate_c1_greybox.py`: 終了コード `0`（総延長約 `143.77 km`, 道路セクター `98`, 景観プロップ `22`, Waypoints `6,461`, `map.json` セグメント `106`）
+    - `python tools/validate_mod.py`: **`PASS=9, WARN=0, FAIL=0`**（終了コード `0`）
+    - `python tools/build_mod_zip.py --deploy "D:\BeamNG.drive\current\mods"`: `245` ファイル、**`27.881 MB`**（`28,550.4 KB` / `29,235,645 bytes`）、古い `.cdae` キャッシュ `112` ファイルを自動パージして実機デプロイ完了。
+
+### 完了事項 (Phase 4 首都高フルネットワーク初期構築・全路線/PA/ガレージ統合)
+- [x] **首都高全路線ネットワーク（2026年時点構想・総延長 約142.50km）の一括実装**（`data/shutoko_network.json`, `tools/network_builder.py`, `tools/generate_c1_greybox.py`）
+  - **収録路線（10路線・道路セクター96・15 JCT立体接続ランプ）**: C1都心環状線 (`14.30km`) + 1号羽田線 (`12.57km`) + K1横羽＆K3狩場線 (`18.02km`) + B湾岸線 (`34.26km`, 3+3車線 25m幅・羽田海底トンネル・鶴見つばさ橋・横浜ベイブリッジ) + 11号台場線 (`2.57km`, レインボーブリッジ) + K5大黒線 (`3.14km`) + 東海JCT湾岸分岐線 (`1.25km`) + K6川崎線 (`2.70km`) + 4号新宿線 (`5.12km`) + C2中央環状線 大井JCT〜葛西JCT (`41.80km`, 山手トンネル含む)
+  - **5大PA ＋ 初台ICガレージ収録（計6拠点＋C1既存6スポーン＝全12スポーン）**: 大黒PA（初期デフォルト）、初台ICガレージ、芝浦PA、辰巳PA、平和島PA、大井PA。PA/ガレージ棟・夜間照明・本線壁自動開口＋水密駐車広場を実装
+  - **壁開口 JCT 接続・50km東京〜横浜ベース・大型長大橋主塔**: JCT/PA接続部は前後外壁を自動開口し、3次エルミート曲線ランプで段差・壁塞ぎゼロ接続（最大勾配 `1.74%`）。レインボー/つばさ/ベイブリッジへ主塔ゲートタワー (`c1_bridge_pylon.dae`) 配置
+  - **全域AIトラフィック・ナビゲーションUI**: `6,395` Waypoints / `49` `map.json` セグメント（JCTランプ連結済み）、44km×44kmカラーミニマップ (`minimap/c1_minimap.png`) ＆ `c1_preview.png` 更新
+  - **情景＆夜間＆物理**: 街灯 `1,649` 基、影なし `PointLight` `1,149` 灯、工事通行止め `14` 箇所、沿道ビル `2,445` 棟、全セクター `Colmesh-1` 最大 `7,248 tris <= 8,000`
+- [x] Gitリポジトリ初期化 (`main` ブランチ) ＆ リモート登録 (`https://github.com/danbakod/BeamNG-JP_shutoko-C1.git`) および公開プッシュ済み
 - [x] **壁こすり時の乗り上げ・壁貫通・壁上/壁外走行バグの根本修正**（`tools/generate_c1_greybox.py`, `tools/validate_mod.py`, `docs/PHYSICS_AND_OPTIMIZATION.md`）
   - **水密12辺マニフォールド `Colmesh-1` 化 + 頂点溶接**: 路面・中央分離帯・左右壁・外殻をT-junctionゼロの12辺連続閉断面（24 tris/seg）へ再構成し、セクター境界の内部エンドキャップを全廃
   - **壁コリジョン高さ＆位置整合**: 見た目Wビームガードレール前面（`±10.36m`）にコリジョン内面を揃え、外壁高さを高架 **`2.8m`**・掘割(`trench`)/トンネル(`tunnel`) **`5.2m`**（天井含む）・中央 **`1.45m`** へ引き上げ（`Colmesh-1` 最大 `6,120 tris`）
@@ -39,15 +61,19 @@
   - 企画/原案: `taku`、設計/主導: `danbako`、協力: `BeamNG日本語非公式` を `CREDITS.md`・`README.md`・`info.json`・`generate_c1_greybox.py` へ明記
   - 2026年時点ベース・収録対象路線・5PA＋初台ガレージ・200MB目標・工事通行止め・エキスパンション・夜景・AI/ナビUI要件を仕様書化
 - [x] **メンバー募集要項を `README.md` へ反映・公開準備完了**（2D/テクスチャ・3Dモデラー・WE(F11)担当・首都高考証＆テスター・技術/スクリプト担当の5ロールおよびクリーンルーム規約を明記）
-- [x] **実機キャッシュ自動パージ付きデプロイ**: `build_mod_zip.py --deploy` で古い `.cdae` キャッシュ 20ファイルを削除し `D:\BeamNG.drive\current\mods\beamng_jp_c1_loop.zip` (`5.295 MB`, 63ファイル) を配置完了
+- [x] **フェーズ3先行4大機能（エキスパンションジョイント・JCT工事通行止め・夜景PointLight・ナビUIミニマップ）の実装**
+  - **エキスパンションジョイント**: 高架区間 50m 毎（橋脚スパン）に見た目（鋼製くし型プレート）＋専用 `C1_EXPANSION_JOINT` groundModel（`collisiontype: "RUMBLE_STRIP"`, `roughnessCoefficient: 0.22`）を段差ゼロの水密連続メッシュで実装
+  - **JCT分岐「道路工事により通行止め」キット**: `c1_roadwork_closed_set.dae`（紅白バリケード・LED電光矢印板・工事通行止め看板・カラーコーン・アンバー警告灯）を未接続分岐となる主要8箇所の路肩帯（`u = ±9.85m`, 非衝突）へ配置
+  - **夜景対応強化**: 影なし軽量 `PointLight` 231灯（街灯80m毎・トンネルナトリウム灯30m毎・工事アンバー灯）を追加し、ビル窓 `emissiveFactor` を夜間向けに調整
+  - **ナビゲーションUIミニマップ**: `levels/c1_loop_jp/minimap/c1_minimap.png`（1024×1024）および `info.json` `"minimap"` 定義を追加
+- [x] **実機キャッシュ自動パージ付きデプロイ**: `build_mod_zip.py --deploy` で古い `.cdae` キャッシュ 21ファイルを削除し `D:\BeamNG.drive\current\mods\beamng_jp_c1_loop.zip`（231ファイル, **`24.516 MB`**）を配置完了
 - [x] 自動品質検証スクリプト合格（`tools/validate_mod.py` → `PASS=6, WARN=0, FAIL=0`）
 
 ### 今後のTODO（次フェーズ）
-- [ ] **原案者 (`taku`) との路線仕様すり合わせ**: 「C2（大井JCT〜葛西JCT）」の経由ルート（山手トンネル〜北回り全線か、湾岸連絡側か）・羽田連絡道範囲（東海分岐/K6）・ワールド原点の大井〜平和島付近への再配置判断を確定
-- [ ] **壁乗り上げ・貫通修正版の実機再検証**: BeamNG.drive でマップを再ロードし、掘割・高架・セクター継ぎ目の壁こすり時に乗り上げや貫通が起きないことを確認する
-- [ ] **今回の壁コリジョン修正＋仕様書一式を GitHub (`origin/main`) へコミット＆プッシュ**: Actions (`Validate and Build C1 Mod`) が緑で完了することを確認する
-- [ ] **フェーズ3（共通キット＆C1 JCTランプ）**: 工事通行止めオブジェクト一式・エキスパンション・夜景調整・PA/初台ガレージプロトタイプ・C1各JCT分岐の実装
-- [ ] **フェーズ4（広域路線拡張）**: 11号台場線・1号羽田線・湾岸線(B)・K5大黒線・K1横羽/K3狩場線・4号新宿線・C2の段階的追加
+- [ ] **BeamNG.drive 実機テスト走行確認**: デプロイ済みの実機環境にて、JCT合流（V字合流罠・空中ブツ切れ解消、トンネル開口）、K5・大黒PAをはじめとする5大PA・初台ICガレージ、長大橋3橋（横浜ベイブリッジ・鶴見つばさ橋・レインボーブリッジ）の視認および走行感を検証する
+- [ ] **GitHub (`origin/main`) へのコミット＆プッシュおよび GitHub Actions 確認**: 実機確認後に変更一式をコミット・プッシュし、CI (`Validate and Build C1 Mod`) が緑で完了することを確認する
+- [ ] **JCT/IC ディテール磨き＆コミュニティ分担制作（`/teamwork` 活用可能フェーズ）**: 各路線・各PA・特徴的ランドマーク（新宿高層ビル群・お台場周辺・横浜周辺）や本物風看板テキストの個別ディテールアップ
+- [ ] **原案者 (`taku`) フィードバックの反映**
 
 ---
 

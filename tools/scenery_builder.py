@@ -124,6 +124,74 @@ def _add_prism(
         mb.add_quad(mat_bottom, b3, b2, b1, b0, (0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, 0.0, -1.0))
 
 
+def _add_slanted_beam(
+    mb: Any,
+    p0: tuple[float, float, float],
+    p1: tuple[float, float, float],
+    half_thick: float,
+    mat: str,
+    *,
+    half_width: float | None = None,
+) -> None:
+    """任意の2点 p0 -> p1 を結ぶ3D斜め角柱ビーム（外向きCCW法線・退化三角形ゼロ）を追加する。"""
+    dx = p1[0] - p0[0]
+    dy = p1[1] - p0[1]
+    dz = p1[2] - p0[2]
+    length = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if length < 1e-3 or half_thick < 1e-4:
+        return
+
+    inv_l = 1.0 / length
+    dv = (dx * inv_l, dy * inv_l, dz * inv_l)
+    ref = (1.0, 0.0, 0.0) if abs(dv[2]) > 0.98 else (0.0, 0.0, 1.0)
+
+    # side_u = norm(dv x ref)
+    sx = dv[1] * ref[2] - dv[2] * ref[1]
+    sy = dv[2] * ref[0] - dv[0] * ref[2]
+    sz = dv[0] * ref[1] - dv[1] * ref[0]
+    sl = math.sqrt(sx * sx + sy * sy + sz * sz)
+    if sl < 1e-9:
+        return
+    su = (sx / sl, sy / sl, sz / sl)
+
+    # perp_w = norm(su x dv)
+    px = su[1] * dv[2] - su[2] * dv[1]
+    py = su[2] * dv[0] - su[0] * dv[2]
+    pz = su[0] * dv[1] - su[1] * dv[0]
+    pl = math.sqrt(px * px + py * py + pz * pz)
+    if pl < 1e-9:
+        return
+    pw = (px / pl, py / pl, pz / pl)
+
+    hw = half_thick if half_width is None else half_width
+    ht = half_thick
+
+    def corner(base: tuple[float, float, float], u_s: float, w_s: float) -> tuple[float, float, float]:
+        return (
+            base[0] + u_s * hw * su[0] + w_s * ht * pw[0],
+            base[1] + u_s * hw * su[1] + w_s * ht * pw[1],
+            base[2] + u_s * hw * su[2] + w_s * ht * pw[2],
+        )
+
+    a0 = corner(p0, -1.0, -1.0)
+    a1 = corner(p0, 1.0, -1.0)
+    a2 = corner(p0, 1.0, 1.0)
+    a3 = corner(p0, -1.0, 1.0)
+
+    b0 = corner(p1, -1.0, -1.0)
+    b1 = corner(p1, 1.0, -1.0)
+    b2 = corner(p1, 1.0, 1.0)
+    b3 = corner(p1, -1.0, 1.0)
+
+    v_len = max(1.0, length * 0.5)
+    mb.add_quad(mat, a0, b0, b1, a1, (0.0, 0.0), (0.0, v_len), (1.0, v_len), (1.0, 0.0), (-pw[0], -pw[1], -pw[2]))
+    mb.add_quad(mat, a1, b1, b2, a2, (0.0, 0.0), (0.0, v_len), (1.0, v_len), (1.0, 0.0), su)
+    mb.add_quad(mat, a2, b2, b3, a3, (0.0, 0.0), (0.0, v_len), (1.0, v_len), (1.0, 0.0), pw)
+    mb.add_quad(mat, a3, b3, b0, a0, (0.0, 0.0), (0.0, v_len), (1.0, v_len), (1.0, 0.0), (-su[0], -su[1], -su[2]))
+    mb.add_quad(mat, a3, a2, a1, a0, (0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (-dv[0], -dv[1], -dv[2]))
+    mb.add_quad(mat, b0, b1, b2, b3, (0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), dv)
+
+
 def write_prop_collada_dae(out_path: Path, prop_name: str, mb: Any) -> None:
     """装飾・背景プロップ用の Collada 1.4.1 (base00 -> start01 -> <prop>_a1000) を書き出す。"""
     ns = "http://www.collada.org/2005/11/COLLADASchema"
@@ -477,24 +545,30 @@ def generate_scenery_textures(
                 sbuf[idx : idx + 4] = bytes((0, 104, 55, 255))
     write_png_rgba(tex_dir / "c1_sign_gantry_d.png", w, h, sbuf)
 
-    # 9) c1_tokyo_ground_d.png (1024x1024): 16km x 16km 東京ベースマップ
+    # 9) c1_tokyo_ground_d.png (1024x1024): 50km x 50km 東京〜横浜ベースマップ
+    # 新ワールド原点 (35.6000, 139.7500 = 大井〜平和島付近) 基準:
+    # 皇居はおよそ (ix=+253m, iy=+9452m) 付近
     gw, gh = 1024, 1024
     tbuf = bytearray(gw * gh * 4)
-    half_span = 8000.0
+    half_span = 25000.0
+    pal_cx, pal_cy = 253.0, 9452.0
     for y in range(gh):
         wy = half_span - (y / gh) * (2.0 * half_span)
         for x in range(gw):
             wx = -half_span + (x / gw) * (2.0 * half_span)
             idx = (y * gw + x) * 4
-            if (wx > 2200.0 and wy < -800.0) or (wx > 1200.0 and wy < -3200.0) or (wx + (-wy) > 4800.0 and wy < -1200.0):
+            # 東京湾・横浜港（お台場〜羽田沖〜大黒・本牧沖）の簡易マスク
+            coast_x = 1200.0 - 0.55 * wy if wy < 8000.0 else 1800.0 - 0.1 * (wy - 8000.0)
+            in_bay = (wx > 2200.0 and wy < 8200.0) or (wx > coast_x and wy < 4000.0 and wx > -6800.0)
+            if in_bay:
                 n = (_hash_u32(x, y, 55) % 9) - 4
                 tbuf[idx : idx + 4] = bytes((22 + n, 44 + n, 72 + n, 255))
-            elif -680.0 <= wx <= 560.0 and -560.0 <= wy <= 720.0:
+            elif (pal_cx - 680.0) <= wx <= (pal_cx + 560.0) and (pal_cy - 560.0) <= wy <= (pal_cy + 720.0):
                 moat = (
-                    (abs(wx - 500.0) < 55.0 and -520.0 <= wy <= 680.0)
-                    or (abs(wx + 620.0) < 55.0 and -520.0 <= wy <= 680.0)
-                    or (abs(wy - 660.0) < 55.0 and -620.0 <= wx <= 520.0)
-                    or (abs(wy + 500.0) < 55.0 and -620.0 <= wx <= 520.0)
+                    (abs(wx - (pal_cx + 500.0)) < 55.0 and (pal_cy - 520.0) <= wy <= (pal_cy + 680.0))
+                    or (abs(wx - (pal_cx - 620.0)) < 55.0 and (pal_cy - 520.0) <= wy <= (pal_cy + 680.0))
+                    or (abs(wy - (pal_cy + 660.0)) < 55.0 and (pal_cx - 620.0) <= wx <= (pal_cx + 520.0))
+                    or (abs(wy - (pal_cy - 500.0)) < 55.0 and (pal_cx - 620.0) <= wx <= (pal_cx + 520.0))
                 )
                 if moat:
                     tbuf[idx : idx + 4] = bytes((32, 62, 86, 255))
@@ -502,8 +576,8 @@ def generate_scenery_textures(
                     n = (_hash_u32(x, y, 66) % 13) - 6
                     tbuf[idx : idx + 4] = bytes((36 + n, 64 + n, 34 + n, 255))
             else:
-                grid_x = abs((wx % 120.0)) < 12.0
-                grid_y = abs((wy % 120.0)) < 12.0
+                grid_x = abs((wx % 160.0)) < 14.0
+                grid_y = abs((wy % 160.0)) < 14.0
                 n = (_hash_u32(x // 4, y // 4, 88) % 15) - 7
                 if grid_x or grid_y:
                     tbuf[idx : idx + 4] = bytes((52 + n, 54 + n, 58 + n, 255))
@@ -511,9 +585,352 @@ def generate_scenery_textures(
                     tbuf[idx : idx + 4] = bytes((38 + n, 40 + n, 44 + n, 255))
     write_png_rgba(tex_dir / "c1_tokyo_ground_d.png", gw, gh, tbuf)
 
+    # 10) c1_joint_d.png (256x256): 鋼製くし型エキスパンションジョイント
+    jw, jh = 256, 256
+    jbuf = bytearray(jw * jh * 4)
+    for y in range(jh):
+        for x in range(jw):
+            xm = (x / jw - 0.5) * 21.0
+            axm = abs(xm)
+            n = (_hash_u32(x, y, 71) % 11) - 5
+            idx = (y * jw + x) * 4
+            # 両端 12% はコンクリート縁取り、中央 76% が噛み合い鋼製フィンガープレート
+            if y < 28 or y >= jh - 28:
+                v = 92 + n
+                jbuf[idx : idx + 4] = bytes((v, v, v - 2, 255))
+            else:
+                tooth = ((x // 10) + (y // 24)) % 2 == 0
+                seam = 118 <= y <= 138 and (((x // 10) % 2 == 0) ^ (y < 128))
+                if axm < 0.42:
+                    v = 60 + n
+                elif seam:
+                    v = 34 + n
+                elif tooth:
+                    v = 114 + n
+                else:
+                    v = 84 + n
+                jbuf[idx : idx + 4] = bytes((_clamp8(v), _clamp8(v + 3), _clamp8(v + 7), 255))
+    write_png_rgba(tex_dir / "c1_joint_d.png", jw, jh, jbuf)
 
-def generate_prop_meshes(level_dir: Path, mesh_builder_cls: type) -> None:
-    """共有プロップ（街灯・中央支柱防眩板・門型標識・橋脚・ビル群・ランドマーク・地面）を生成する。"""
+    # 11) c1_roadwork_barricade_d.png (256x128): 紅白斜め縞 工事バリケード板
+    bw, bh = 256, 128
+    bbuf = bytearray(bw * bh * 4)
+    for y in range(bh):
+        for x in range(bw):
+            idx = (y * bw + x) * 4
+            border = x < 8 or x >= bw - 8 or y < 10 or y >= bh - 10
+            if border:
+                bbuf[idx : idx + 4] = bytes((48, 52, 58, 255))
+            elif ((x + y) // 28) % 2 == 0:
+                bbuf[idx : idx + 4] = bytes((216, 40, 36, 255))
+            else:
+                bbuf[idx : idx + 4] = bytes((242, 242, 240, 255))
+    write_png_rgba(tex_dir / "c1_roadwork_barricade_d.png", bw, bh, bbuf)
+
+    # 12) c1_roadwork_arrow_d.png & _e.png (256x128): 高輝度LED電光矢印板
+    aw, ah = 256, 128
+    abuf = bytearray(aw * ah * 4)
+    aebuf = bytearray(aw * ah * 4)
+    for y in range(ah):
+        for x in range(aw):
+            idx = (y * aw + x) * 4
+            border = x < 10 or x >= aw - 10 or y < 10 or y >= ah - 10
+            # 左向き＆上向き警告シェブロン（ドットLED風パターン）
+            dy = abs(y - ah // 2)
+            dot = ((x % 12) in (3, 4, 5, 6, 7)) and ((y % 12) in (3, 4, 5, 6, 7))
+            lit_shape = (
+                (80 <= x <= 215 and dy <= 16)
+                or (36 <= x < 104 and dy <= (x - 36) * 0.72)
+            )
+            if border:
+                abuf[idx : idx + 4] = bytes((40, 42, 46, 255))
+                aebuf[idx : idx + 4] = bytes((0, 0, 0, 255))
+            elif lit_shape and dot:
+                abuf[idx : idx + 4] = bytes((255, 195, 28, 255))
+                aebuf[idx : idx + 4] = bytes((255, 175, 20, 255))
+            else:
+                abuf[idx : idx + 4] = bytes((20, 22, 26, 255))
+                aebuf[idx : idx + 4] = bytes((0, 0, 0, 255))
+    write_png_rgba(tex_dir / "c1_roadwork_arrow_d.png", aw, ah, abuf)
+    write_png_rgba(tex_dir / "c1_roadwork_arrow_e.png", aw, ah, aebuf)
+
+    # 13) c1_roadwork_sign_d.png (256x256): 「工事中・通行止め」オレンジ工事看板
+    sw, sh = 256, 256
+    snbuf = bytearray(sw * sh * 4)
+    for y in range(sh):
+        for x in range(sw):
+            idx = (y * sw + x) * 4
+            frame = (8 <= x <= sw - 9 and 8 <= y <= sh - 9) and not (18 <= x <= sw - 19 and 18 <= y <= sh - 19)
+            # 上部: 赤丸＋白横棒（車両進入禁止/通行止めピクト）
+            dx, dy = x - 128, y - 92
+            d2 = dx * dx + dy * dy
+            in_circle = d2 <= 46 * 46
+            stop_bar = in_circle and (abs(dy) <= 10 and abs(dx) <= 32)
+            # 下部: 太い黒文字風ブロック（工事・通行止イメージ）
+            text_blk = (
+                (44 <= x <= 212 and 164 <= y <= 184)
+                or (56 <= x <= 200 and 198 <= y <= 216)
+            )
+            if frame:
+                snbuf[idx : idx + 4] = bytes((245, 245, 245, 255))
+            elif stop_bar:
+                snbuf[idx : idx + 4] = bytes((248, 248, 248, 255))
+            elif in_circle:
+                snbuf[idx : idx + 4] = bytes((214, 34, 34, 255))
+            elif text_blk:
+                snbuf[idx : idx + 4] = bytes((24, 24, 26, 255))
+            else:
+                snbuf[idx : idx + 4] = bytes((236, 130, 20, 255))
+    write_png_rgba(tex_dir / "c1_roadwork_sign_d.png", sw, sh, snbuf)
+
+    # 14) PA/ガレージ専用 クリーンアスファルト (512x512): c1_pa_asphalt_d/n/r.png (本線白線ゼロ)
+    paw, pah = 512, 512
+    pabuf = bytearray(paw * pah * 4)
+    pahmap = bytearray(paw * pah)
+    parmap = bytearray(paw * pah)
+    for y in range(pah):
+        for x in range(paw):
+            u = x / paw
+            n1 = _hash_u32(x, y, 211) & 0xFF
+            n2 = _hash_u32(x >> 2, y >> 2, 223) & 0xFF
+            grain = (n1 % 13) - 6 + ((n2 % 7) - 3)
+            # 2方向の自然な走行タイヤ跡のみ（白線・伸縮継手なし）
+            tire = (0.20 <= u <= 0.34) or (0.66 <= u <= 0.80)
+            darken = 6 if tire else 0
+            r = 46 + grain - darken
+            g = 48 + grain - darken
+            b = 52 + grain - darken
+            idx = (y * paw + x) * 4
+            p_i = y * paw + x
+            pabuf[idx : idx + 4] = bytes((_clamp8(r), _clamp8(g), _clamp8(b), 255))
+            pahmap[p_i] = 112 + (n1 % 42)
+            parmap[p_i] = 172 if tire else 214
+    write_png_rgba(tex_dir / "c1_pa_asphalt_d.png", paw, pah, pabuf)
+    height_to_normal_png(tex_dir / "c1_pa_asphalt_n.png", paw, pah, pahmap, 1.4, write_png_rgba)
+    write_gray_png(tex_dir / "c1_pa_asphalt_r.png", paw, pah, parmap, write_png_rgba)
+
+    # 15) PA/ガレージ専用 駐車マス＆輪止めテクスチャ (1024x1024 _d, 512x512 _n/_r): c1_pa_parking_*
+    # V方向に1タイルあたり4台分の駐車枠 (256px/枠) + 区画線 + 輪止めバー + 通路境界線
+    pkw, pkh = 1024, 1024
+    pkbuf = bytearray(pkw * pkh * 4)
+    stall_h = 256
+    for y in range(pkh):
+        sy = y % stall_h
+        is_divider = (sy < 8) or (sy >= stall_h - 8)
+        in_wheelstop_y = 48 <= sy <= (stall_h - 48)
+        is_aisle_tick = (sy < 32) or (sy >= stall_h - 32)
+        for x in range(pkw):
+            n1 = _hash_u32(x, y, 307) & 0xFF
+            n2 = _hash_u32(x >> 2, y >> 2, 313) & 0xFF
+            grain = (n1 % 11) - 5 + ((n2 % 7) - 3)
+            # 駐車マス中央のわずかなタイヤ跡・オイル汚れ表現
+            stall_tire = (72 <= sy <= 104) or (152 <= sy <= 184)
+            base_dark = 4 if (stall_tire and 160 <= x <= 900) else 0
+            r = 45 + grain - base_dark
+            g = 47 + grain - base_dark
+            b = 51 + grain - base_dark
+
+            paint_wear = (n1 % 100) < 96
+            is_back_line = 968 <= x <= 984
+            is_aisle_edge = (16 <= x <= 28) and is_aisle_tick
+            is_stall_line = is_divider and (28 <= x <= 984)
+            is_wheel_stop = in_wheelstop_y and (848 <= x <= 884)
+
+            if is_wheel_stop:
+                # 視認性の高いイエロー輪止めブロック (斜めハッチ陰影付き)
+                hatch = ((y // 16) % 2 == 0)
+                if 854 <= x <= 878:
+                    r, g, b = (238, 190, 26) if hatch else (210, 162, 18)
+                else:
+                    r, g, b = 158, 122, 18
+            elif paint_wear and (is_back_line or is_aisle_edge or is_stall_line):
+                # くっきりした白塗装区画線
+                r, g, b = 236, 238, 236
+
+            idx = (y * pkw + x) * 4
+            pkbuf[idx : idx + 4] = bytes((_clamp8(r), _clamp8(g), _clamp8(b), 255))
+    write_png_rgba(tex_dir / "c1_pa_parking_d.png", pkw, pkh, pkbuf)
+
+    pknw, pknh = 512, 512
+    pkhmap = bytearray(pknw * pknh)
+    pkrmap = bytearray(pknw * pknh)
+    stall_hn = 128
+    for y in range(pknh):
+        sy = y % stall_hn
+        is_divider = (sy < 4) or (sy >= stall_hn - 4)
+        in_ws_y = 24 <= sy <= (stall_hn - 24)
+        is_aisle_tick = (sy < 16) or (sy >= stall_hn - 16)
+        for x in range(pknw):
+            n1 = _hash_u32(x, y, 331) & 0xFF
+            is_back_line = 484 <= x <= 492
+            is_aisle_edge = (8 <= x <= 14) and is_aisle_tick
+            is_stall_line = is_divider and (14 <= x <= 492)
+            is_ws = in_ws_y and (424 <= x <= 442)
+            p_i = y * pknw + x
+            if is_ws:
+                pkhmap[p_i] = 240
+                pkrmap[p_i] = 120
+            elif is_back_line or is_aisle_edge or is_stall_line:
+                pkhmap[p_i] = 148
+                pkrmap[p_i] = 142
+            else:
+                pkhmap[p_i] = 110 + (n1 % 40)
+                pkrmap[p_i] = 212
+    height_to_normal_png(tex_dir / "c1_pa_parking_n.png", pknw, pknh, pkhmap, 1.8, write_png_rgba)
+    write_gray_png(tex_dir / "c1_pa_parking_r.png", pknw, pknh, pkrmap, write_png_rgba)
+
+
+def _cross_point_local(sample: dict[str, Any], u_m: float, v_m: float) -> tuple[float, float, float]:
+    p = sample["pos"]
+    r = sample["R"]
+    u = sample["U"]
+    return (
+        p[0] + u_m * r[0] + v_m * u[0],
+        p[1] + u_m * r[1] + v_m * u[1],
+        p[2] + u_m * r[2] + v_m * u[2],
+    )
+
+
+def _pylon_plumb_frame(sample: dict[str, Any]) -> tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]:
+    """主塔サンプルの水平鉛直フレーム (origin, R_h, T_h) を返す (Z_UP=(0,0,1))。"""
+    t = sample["T"]
+    tl = math.hypot(t[0], t[1]) or 1.0
+    th = (t[0] / tl, t[1] / tl, 0.0)
+    # cross(T_h, Z_UP) = (th_y, -th_x, 0)
+    rh = (th[1], -th[0], 0.0)
+    return sample["pos"], rh, th
+
+
+def _world_to_pylon_local(
+    p_world: tuple[float, float, float],
+    origin: tuple[float, float, float],
+    rh: tuple[float, float, float],
+    th: tuple[float, float, float],
+) -> tuple[float, float, float]:
+    dx = p_world[0] - origin[0]
+    dy = p_world[1] - origin[1]
+    dz = p_world[2] - origin[2]
+    return (
+        dx * rh[0] + dy * rh[1] + dz * rh[2],
+        dx * th[0] + dy * th[1] + dz * th[2],
+        dz,
+    )
+
+
+def _build_custom_bridge_pylon(
+    mesh_builder_cls: type,
+    style: str,
+    samples: list[dict[str, Any]],
+    p_idx: int,
+    other_idx: int,
+    half_w: float,
+) -> Any:
+    """湾岸線ベイブリッジ・鶴見つばさ橋・レインボーブリッジのカスタム主塔＆斜めケーブル MeshBuilder を構築する。"""
+    mb = mesh_builder_cls()
+    n_samples = len(samples)
+    origin, rh, th = _pylon_plumb_frame(samples[p_idx])
+
+    def deck_local(delta: int, u_anchor: float, v_anchor: float) -> tuple[float, float, float]:
+        idx = max(0, min(n_samples - 1, p_idx + delta))
+        pw = _cross_point_local(samples[idx], u_anchor, v_anchor)
+        return _world_to_pylon_local(pw, origin, rh, th)
+
+    if style == "h_frame_double":
+        # 横浜ベイブリッジ: 白色H型ツインタワー + 2面ファン斜張ケーブル
+        tower_x = 14.2
+        anchor_u = 12.8
+        for sx in (-tower_x, tower_x):
+            _add_prism(mb, -48.0, 0.0, 2.1, 2.5, 1.8, 2.1, "c1_concrete_pier", "c1_concrete_pier", "c1_concrete_pier", cx=sx)
+            _add_prism(mb, 0.0, 74.0, 1.45, 1.75, 1.15, 1.40, "c1_tower_white", "c1_tower_white", None, cx=sx)
+            _add_prism(mb, 74.0, 76.5, 0.85, 0.85, 0.45, 0.45, "c1_tower_red", "c1_tower_red", None, cx=sx)
+        _add_prism(mb, 22.0, 25.5, tower_x + 0.5, 1.25, tower_x + 0.5, 1.25, "c1_tower_white", "c1_tower_white", "c1_tower_white")
+        _add_prism(mb, 62.0, 66.0, tower_x + 0.4, 1.15, tower_x + 0.4, 1.15, "c1_tower_white", "c1_tower_white", "c1_tower_white")
+
+        deltas = (-12, -10, -8, -6, -4, -2, 2, 4, 6, 8, 10, 12)
+        for sgn in (-1.0, 1.0):
+            for d in deltas:
+                z_top = 72.0 - (12 - abs(d)) * 1.6
+                p_top = (sgn * tower_x, 0.0, z_top)
+                p_deck = deck_local(d, sgn * anchor_u, -0.3)
+                _add_slanted_beam(mb, p_top, p_deck, 0.12, "c1_viaduct_steel")
+
+    elif style == "a_frame_center":
+        # 鶴見つばさ橋: 中央1面吊り逆Y字/A型白色タワー + 中央分離帯ファン斜張ケーブル
+        leg_x = 14.2
+        for sx in (-leg_x, leg_x):
+            _add_prism(mb, -48.0, 0.0, 2.1, 2.5, 1.8, 2.1, "c1_concrete_pier", "c1_concrete_pier", "c1_concrete_pier", cx=sx)
+            _add_slanted_beam(mb, (sx, 0.0, 0.0), (0.0, 0.0, 60.0), 1.45, "c1_tower_white", half_width=1.35)
+        _add_prism(mb, 22.0, 25.2, 9.6, 1.15, 9.6, 1.15, "c1_tower_white", "c1_tower_white", "c1_tower_white")
+        _add_prism(mb, 59.0, 79.0, 1.35, 1.60, 1.00, 1.25, "c1_tower_white", "c1_tower_white", "c1_tower_white")
+        _add_prism(mb, 79.0, 81.5, 0.75, 0.75, 0.40, 0.40, "c1_tower_red", "c1_tower_red", None)
+
+        deltas = (-12, -10, -8, -6, -4, -2, 2, 4, 6, 8, 10, 12)
+        for d in deltas:
+            z_top = 76.0 - (12 - abs(d)) * 1.8
+            p_top = (0.0, 0.0, z_top)
+            p_deck = deck_local(d, 0.0, 0.2)
+            _add_slanted_beam(mb, p_top, p_deck, 0.13, "c1_viaduct_steel")
+
+    else:
+        # レインボーブリッジ (h_frame_suspension): 白色H型ツインタワー + カテナリー主ケーブル + 斜張補助ケーブル
+        tower_x = max(12.2, half_w + 1.7)
+        anchor_u = max(10.8, half_w + 0.3)
+        for sx in (-tower_x, tower_x):
+            _add_prism(mb, -48.0, 0.0, 2.0, 2.4, 1.7, 2.0, "c1_concrete_pier", "c1_concrete_pier", "c1_concrete_pier", cx=sx)
+            _add_prism(mb, 0.0, 76.0, 1.35, 1.65, 1.05, 1.30, "c1_tower_white", "c1_tower_white", None, cx=sx)
+            _add_prism(mb, 76.0, 78.5, 0.80, 0.80, 0.42, 0.42, "c1_tower_red", "c1_tower_red", None, cx=sx)
+        _add_prism(mb, 22.0, 25.5, tower_x + 0.5, 1.20, tower_x + 0.5, 1.20, "c1_tower_white", "c1_tower_white", "c1_tower_white")
+        _add_prism(mb, 66.0, 70.0, tower_x + 0.4, 1.15, tower_x + 0.4, 1.15, "c1_tower_white", "c1_tower_white", "c1_tower_white")
+
+        mid_idx = (p_idx + other_idx) // 2
+        dir_side = -1 if other_idx > p_idx else 1
+        side_anchor_idx = max(0, min(n_samples - 1, p_idx + dir_side * 11))
+
+        for sgn in (-1.0, 1.0):
+            p_top_cat = (sgn * tower_x, 0.0, 74.0)
+            p_mid_world = _cross_point_local(samples[mid_idx], sgn * anchor_u, 12.0)
+            p_mid_local = _world_to_pylon_local(p_mid_world, origin, rh, th)
+
+            # 主径間カテナリー主ケーブル (4分割の斜め連結ビームで滑らかな懸垂曲線を描く)
+            prev_pt = p_top_cat
+            for step in range(1, 5):
+                f = step / 4.0
+                cx_w = p_top_cat[0] * (1.0 - f) + p_mid_local[0] * f
+                cy_w = p_top_cat[1] * (1.0 - f) + p_mid_local[1] * f
+                # 中央(f=1)で傾き0となる放物線 (z_top -> z_mid)
+                cz_w = p_mid_local[2] + (p_top_cat[2] - p_mid_local[2]) * ((1.0 - f) ** 2)
+                cur_pt = (cx_w, cy_w, cz_w)
+                _add_slanted_beam(mb, prev_pt, cur_pt, 0.16, "c1_viaduct_steel")
+                prev_pt = cur_pt
+
+            # 側径間バックステイ主ケーブル (2分割で主塔頂部から側径間桁端へ張る)
+            p_side_world = _cross_point_local(samples[side_anchor_idx], sgn * anchor_u, -0.3)
+            p_side_local = _world_to_pylon_local(p_side_world, origin, rh, th)
+            mid_side = (
+                0.5 * (p_top_cat[0] + p_side_local[0]),
+                0.5 * (p_top_cat[1] + p_side_local[1]),
+                p_side_local[2] + 0.30 * (p_top_cat[2] - p_side_local[2]),
+            )
+            _add_slanted_beam(mb, p_top_cat, mid_side, 0.16, "c1_viaduct_steel")
+            _add_slanted_beam(mb, mid_side, p_side_local, 0.16, "c1_viaduct_steel")
+
+            # 斜め補助ステイケーブル (独立垂直ポールはゼロ)
+            for d in (-9, -6, -3, 3, 6, 9):
+                z_stay = 71.0 - (9 - abs(d)) * 1.4
+                p_stay_top = (sgn * tower_x, 0.0, z_stay)
+                p_stay_deck = deck_local(d, sgn * anchor_u, -0.3)
+                _add_slanted_beam(mb, p_stay_top, p_stay_deck, 0.10, "c1_viaduct_steel")
+
+    return mb
+
+
+def generate_prop_meshes(
+    level_dir: Path,
+    mesh_builder_cls: type,
+    *,
+    bridge_specs: list[dict[str, Any]] | None = None,
+) -> None:
+    """共有プロップ（街灯・中央支柱防眩板・門型標識・橋脚・長大橋主塔・ビル群・ランドマーク・地面）を生成する。"""
     props_dir = level_dir / "art" / "shapes" / "props"
     env_dir = level_dir / "art" / "shapes" / "env"
 
@@ -641,10 +1058,135 @@ def generate_prop_meshes(level_dir: Path, mesh_builder_cls: type) -> None:
     _add_prism(mb, 3.0, 14.0, 11.0, 10.0, 7.5, 7.0, "c1_greenery", "c1_greenery", None, cx=-7.0, cy=5.0)
     write_prop_collada_dae(props_dir / "c1_greenery_block.dae", "c1_greenery_block", mb)
 
-    # 12) 東京地面プレート 16km x 16km (c1_tokyo_ground.dae)
+    # 12) 東京〜横浜地面プレート 50km x 50km (c1_tokyo_ground.dae)
     mb = mesh_builder_cls()
-    _add_prism(mb, -0.5, 0.0, 8000.0, 8000.0, 8000.0, 8000.0, "c1_tokyo_ground", "c1_tokyo_ground", "c1_tokyo_ground", top_uv_full=True)
+    _add_prism(mb, -0.5, 0.0, 25000.0, 25000.0, 25000.0, 25000.0, "c1_tokyo_ground", "c1_tokyo_ground", "c1_tokyo_ground", top_uv_full=True)
     write_prop_collada_dae(env_dir / "c1_tokyo_ground.dae", "c1_tokyo_ground", mb)
+
+    # 14) 大型斜張橋・吊橋 主塔ゲートタワー (汎用フォールバック + カスタム3橋×2基)
+    mb = mesh_builder_cls()
+    for sx in (-14.5, 14.5):
+        _add_prism(mb, -48.0, 0.0, 2.2, 2.6, 1.9, 2.2, "c1_concrete_pier", "c1_concrete_pier", "c1_concrete_pier", cx=sx)
+        _add_prism(mb, 0.0, 74.0, 1.5, 1.8, 1.05, 1.3, "c1_tower_white", "c1_tower_white", None, cx=sx)
+        _add_prism(mb, 74.0, 76.5, 0.85, 0.85, 0.45, 0.45, "c1_tower_red", "c1_tower_red", None, cx=sx)
+    # 上下横梁（道路クリアランス 15m以上）
+    _add_prism(mb, 22.0, 25.5, 15.0, 1.3, 15.0, 1.3, "c1_tower_white", "c1_tower_white", "c1_tower_white")
+    _add_prism(mb, 64.0, 68.0, 15.0, 1.2, 15.0, 1.2, "c1_tower_white", "c1_tower_white", "c1_tower_white")
+    # 斜めケーブルシルエット（垂直ポール廃止）
+    for sx in (-14.2, 14.2):
+        for cy_deck, z_top in ((-72.0, 72.0), (-48.0, 66.0), (-24.0, 58.0), (24.0, 58.0), (48.0, 66.0), (72.0, 72.0)):
+            _add_slanted_beam(mb, (sx, 0.0, z_top), (sx * 0.92, cy_deck, -0.2), 0.13, "c1_viaduct_steel")
+    write_prop_collada_dae(props_dir / "c1_bridge_pylon.dae", "c1_bridge_pylon", mb)
+
+    if bridge_specs:
+        for bspec in bridge_specs:
+            style = str(bspec["style"])
+            bsamples = bspec["samples"]
+            bhw = float(bspec["half_w"])
+            pylons = bspec["pylons"]
+            for pi, pentry in enumerate(pylons):
+                pname = str(pentry["prop_name"])
+                pidx = int(pentry["sample_idx"])
+                other_p = pylons[1 - pi] if len(pylons) > 1 else pentry
+                other_idx = int(other_p["sample_idx"])
+                pmb = _build_custom_bridge_pylon(mesh_builder_cls, style, bsamples, pidx, other_idx, bhw)
+                write_prop_collada_dae(props_dir / f"{pname}.dae", pname, pmb)
+
+    # 15) 首都高PA 管理棟・休憩施設 (c1_pa_building.dae: 庇柱・玄関ポータル・暖色窓灯・PA看板付き)
+    mb = mesh_builder_cls()
+    # 基壇＋正面エントランスエプロン (+Y が駐車場・本線側正面)
+    _add_prism(mb, 0.0, 0.45, 13.0, 7.2, 13.0, 7.2, "c1_bldg_base", "c1_bldg_roof", None)
+    _add_prism(mb, 0.0, 0.28, 13.0, 1.5, 13.0, 1.5, "c1_bldg_base", "c1_bldg_roof", None, cy=8.4)
+    # メイン棟 1F・2F躯体 + 屋上パラペット + 設備塔屋
+    _add_prism(mb, 0.45, 7.3, 12.0, 5.9, 12.0, 5.9, "c1_bldg_concrete", "c1_bldg_roof", None, uv_scale_u=1/16, uv_scale_v=1/12)
+    _add_prism(mb, 7.3, 7.85, 12.2, 6.1, 12.2, 6.1, "c1_bldg_base", "c1_bldg_roof", None)
+    _add_prism(mb, 7.85, 9.2, 4.2, 2.6, 4.2, 2.6, "c1_bldg_roof", "c1_bldg_roof", None, cy=-1.8)
+    # 正面窓帯 (2F連窓 + 1F左右店舗窓: ガラス反射 & 暖色エミッシブ)
+    _add_prism(mb, 4.4, 6.4, 10.6, 0.14, 10.6, 0.14, "c1_bldg_glass", "c1_viaduct_steel", None, cy=5.95, uv_scale_u=1/14, uv_scale_v=1/8)
+    for wx in (-7.5, 7.5):
+        _add_prism(mb, 0.9, 3.1, 3.3, 0.14, 3.3, 0.14, "c1_bldg_glass", "c1_viaduct_steel", None, cx=wx, cy=5.95, uv_scale_u=1/10, uv_scale_v=1/6)
+    # 中央PA入口ポータル（ガラス自動ドア＋暖色照明枠）
+    _add_prism(mb, 0.45, 3.35, 3.0, 0.22, 3.0, 0.22, "c1_viaduct_steel", "c1_viaduct_steel", None, cy=6.05)
+    _add_prism(mb, 0.55, 3.05, 2.55, 0.10, 2.55, 0.10, "c1_bldg_glass", None, None, cy=6.22, uv_scale_u=1/8, uv_scale_v=1/6)
+    _add_prism(mb, 3.08, 3.30, 2.65, 0.16, 2.65, 0.16, "c1_lamp_emissive", None, "c1_lamp_emissive", cy=6.28)
+    # 張出し大庇キャノピー＋4本支持柱＋庇下照明
+    _add_prism(mb, 3.55, 4.05, 13.4, 2.0, 13.4, 2.0, "c1_viaduct_steel", "c1_bldg_roof", "c1_bldg_base", cy=7.45)
+    for col_x in (-10.8, -3.6, 3.6, 10.8):
+        _add_prism(mb, 0.28, 3.55, 0.22, 0.22, 0.20, 0.20, "c1_viaduct_steel", None, None, cx=col_x, cy=8.85)
+    _add_prism(mb, 3.42, 3.55, 11.8, 0.35, 11.8, 0.35, "c1_lamp_emissive", None, "c1_lamp_emissive", cy=8.2)
+    # くっきり視認できる PA サインボード (正面庇上 + 側面袖看板)
+    _add_prism(mb, 4.05, 5.15, 7.6, 0.22, 7.6, 0.22, "c1_viaduct_steel", "c1_viaduct_steel", None, cy=9.25)
+    mb.add_quad(
+        "c1_bldg_neon",
+        (-7.4, 9.48, 4.12), (7.4, 9.48, 4.12), (7.4, 9.48, 5.08), (-7.4, 9.48, 5.08),
+        (0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0),
+        (0.0, 1.0, 0.0),
+    )
+    write_prop_collada_dae(props_dir / "c1_pa_building.dae", "c1_pa_building", mb)
+
+    # 16) 初台ICガレージ棟 (c1_garage_building.dae: ワイド3連サービスベイ＋高輝度キャノピー＋青白ガレージ看板)
+    mb = mesh_builder_cls()
+    # 基壇＋前面サービスエプロン
+    _add_prism(mb, 0.0, 0.40, 14.0, 9.6, 14.0, 9.6, "c1_bldg_base", "c1_bldg_roof", None)
+    _add_prism(mb, 0.0, 0.24, 14.0, 1.8, 14.0, 1.8, "c1_bldg_base", "c1_bldg_roof", None, cy=10.6)
+    # ガレージ主棟 + 屋上パラペット + 空調ユニット
+    _add_prism(mb, 0.40, 7.0, 13.0, 8.4, 13.0, 8.4, "c1_bldg_concrete", "c1_bldg_roof", None, uv_scale_u=1/18, uv_scale_v=1/12)
+    _add_prism(mb, 7.0, 7.6, 13.4, 8.8, 13.4, 8.8, "c1_viaduct_steel", "c1_bldg_roof", "c1_bldg_base")
+    _add_prism(mb, 7.6, 8.8, 3.6, 2.4, 3.6, 2.4, "c1_bldg_roof", "c1_bldg_roof", None, cx=-5.0, cy=-2.0)
+    # 3連ワイドサービスベイ (各ベイ開口フレーム＋上部半開シャッター＋内部暖色バック＋天井灯)
+    for bay_x in (-7.8, 0.0, 7.8):
+        # 左右スチールピラスター & 上部まぐさ
+        _add_prism(mb, 0.40, 4.55, 0.35, 0.35, 0.35, 0.35, "c1_viaduct_steel", "c1_viaduct_steel", None, cx=bay_x - 3.1, cy=8.45)
+        _add_prism(mb, 0.40, 4.55, 0.35, 0.35, 0.35, 0.35, "c1_viaduct_steel", "c1_viaduct_steel", None, cx=bay_x + 3.1, cy=8.45)
+        _add_prism(mb, 4.15, 4.60, 3.45, 0.38, 3.45, 0.38, "c1_viaduct_steel", "c1_viaduct_steel", None, cx=bay_x, cy=8.45)
+        # ロールアップシャッター上部 + 暖色ガラス奥行き
+        _add_prism(mb, 3.05, 4.15, 2.75, 0.14, 2.75, 0.14, "c1_soundbarrier_panel", None, "c1_viaduct_steel", cx=bay_x, cy=8.32)
+        _add_prism(mb, 0.40, 3.05, 2.75, 0.10, 2.75, 0.10, "c1_bldg_glass", None, None, cx=bay_x, cy=8.26, uv_scale_u=1/8, uv_scale_v=1/6)
+        _add_prism(mb, 3.92, 4.12, 2.50, 0.20, 2.50, 0.20, "c1_lamp_emissive", None, "c1_lamp_emissive", cx=bay_x, cy=8.55)
+    # 2階フロント観測ウィンドウ帯
+    _add_prism(mb, 5.1, 6.45, 11.4, 0.14, 11.4, 0.14, "c1_bldg_glass", "c1_viaduct_steel", None, cy=8.45, uv_scale_u=1/16, uv_scale_v=1/8)
+    # ワイド前庇キャノピー＋両端柱＋高輝度キャノピー照明
+    _add_prism(mb, 4.65, 5.20, 13.8, 2.4, 13.8, 2.4, "c1_viaduct_steel", "c1_bldg_roof", "c1_bldg_base", cy=10.2)
+    for col_x in (-12.4, -3.9, 3.9, 12.4):
+        _add_prism(mb, 0.24, 4.65, 0.24, 0.24, 0.22, 0.22, "c1_viaduct_steel", None, None, cx=col_x, cy=11.8)
+    _add_prism(mb, 4.48, 4.65, 12.4, 0.55, 12.4, 0.55, "c1_lamp_emissive", None, "c1_lamp_emissive", cy=10.8)
+    # 本線・駐車場正面へ向けた大型青白ガレージ看板 (キャノピー上 + 屋上タワー看板)
+    _add_prism(mb, 5.20, 6.45, 10.4, 0.24, 10.4, 0.24, "c1_viaduct_steel", "c1_viaduct_steel", None, cy=12.15)
+    mb.add_quad(
+        "c1_sign_gantry",
+        (-10.2, 12.40, 5.28), (10.2, 12.40, 5.28), (10.2, 12.40, 6.38), (-10.2, 12.40, 6.38),
+        (0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0),
+        (0.0, 1.0, 0.0),
+    )
+    _add_prism(mb, 7.6, 9.4, 6.2, 0.26, 6.2, 0.26, "c1_viaduct_steel", "c1_viaduct_steel", None, cx=3.5, cy=8.2)
+    mb.add_quad(
+        "c1_sign_gantry",
+        (-2.5, 8.48, 7.68), (9.5, 8.48, 7.68), (9.5, 8.48, 9.32), (-2.5, 8.48, 9.32),
+        (0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0),
+        (0.0, 1.0, 0.0),
+    )
+    write_prop_collada_dae(props_dir / "c1_garage_building.dae", "c1_garage_building", mb)
+
+    # 13) 「道路工事により通行止め」プロップキット (c1_roadwork_closed_set.dae)
+    # 路肩幅(±0.45m以内・長さ8m)に縦列配置し、走行車線を塞がず分岐規制を視覚化
+    mb = mesh_builder_cls()
+    # カラーコーン × 6本（手前〜奥に整列）
+    for cy_pos in (-3.6, -2.2, -0.8, 0.8, 2.2, 3.6):
+        _add_prism(mb, 0.0, 0.04, 0.17, 0.17, 0.17, 0.17, "c1_bldg_base", "c1_bldg_base", None, cx=0.0, cy=cy_pos)
+        _add_prism(mb, 0.04, 0.72, 0.14, 0.14, 0.035, 0.035, "c1_delineator_orange", "c1_tower_white", None, cx=0.0, cy=cy_pos)
+    # 紅白A型バリケード × 2基
+    for cy_pos in (-2.6, 2.6):
+        _add_prism(mb, 0.0, 0.85, 0.06, 0.04, 0.06, 0.04, "c1_viaduct_steel", "c1_viaduct_steel", None, cx=-0.26, cy=cy_pos)
+        _add_prism(mb, 0.0, 0.85, 0.06, 0.04, 0.06, 0.04, "c1_viaduct_steel", "c1_viaduct_steel", None, cx=0.26, cy=cy_pos)
+        _add_prism(mb, 0.42, 0.82, 0.36, 0.05, 0.36, 0.05, "c1_roadwork_barricade", "c1_viaduct_steel", "c1_viaduct_steel", cx=0.0, cy=cy_pos, side_uv_full=True)
+    # 工事通行止め看板スタンド (手前 y=-1.3m)
+    _add_prism(mb, 0.0, 1.95, 0.04, 0.04, 0.04, 0.04, "c1_viaduct_steel", "c1_viaduct_steel", None, cx=0.0, cy=-1.3)
+    _add_prism(mb, 1.05, 2.00, 0.40, 0.03, 0.40, 0.03, "c1_roadwork_sign", "c1_viaduct_steel", "c1_viaduct_steel", cx=0.0, cy=-1.3, side_uv_full=True)
+    # 大型LED電光矢印板 + 上部アンバー警告ビーコン (奥 y=+1.3m)
+    _add_prism(mb, 0.0, 2.15, 0.05, 0.05, 0.05, 0.05, "c1_viaduct_steel", "c1_viaduct_steel", None, cx=0.0, cy=1.3)
+    _add_prism(mb, 1.30, 1.95, 0.44, 0.04, 0.44, 0.04, "c1_roadwork_arrow", "c1_viaduct_steel", "c1_viaduct_steel", cx=0.0, cy=1.3, side_uv_full=True)
+    _add_prism(mb, 1.98, 2.22, 0.09, 0.09, 0.08, 0.08, "c1_delineator_orange", "c1_delineator_orange", None, cx=0.0, cy=1.3)
+    write_prop_collada_dae(props_dir / "c1_roadwork_closed_set.dae", "c1_roadwork_closed_set", mb)
 
 
 def build_environment_scenery_objects(
@@ -683,13 +1225,14 @@ def build_environment_scenery_objects(
         "decalType": "None",
     })
 
+    pal_cx, pal_cy = latlon_to_local_xy(35.6852, 139.7528, origin_lat, origin_lon)
     for gx in range(-520, 440, 175):
         for gy in range(-420, 580, 175):
             h = _hash_u32(gx + 1000, gy + 1000, 404)
             if h % 5 == 0:
                 continue
-            jx = gx + ((h % 51) - 25)
-            jy = gy + (((h >> 6) % 51) - 25)
+            jx = pal_cx + gx + ((h % 51) - 25)
+            jy = pal_cy + gy + (((h >> 6) % 51) - 25)
             sc = 1.6 + ((h >> 12) % 10) * 0.14
             ang = ((h >> 16) % 360) * math.pi / 180.0
             ca, sa = round(math.cos(ang), 6), round(math.sin(ang), 6)
@@ -716,12 +1259,71 @@ def build_sector_scenery_objects(
     seg_indices: list[int],
     cross_point: Callable[[dict[str, Any], float, float], tuple[float, float, float]],
     deterministic_uuid: Callable[[str], str],
+    cp_to_sample: dict[str, int] | None = None,
+    *,
+    half_w: float = 10.5,
+    density_mode: str = "urban",
+    roadwork_specs: list[tuple[int, str, int]] | None = None,
+    avoid_pts_2d: list[tuple[float, float]] | None = None,
+    palace_center_xy: tuple[float, float] = (253.0, 9452.0),
+    route_id: str = "",
+    bridge_pylon_placements: dict[tuple[str, int], str] | None = None,
+    terminal_closures: list[tuple[int, str]] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    """セクター別の街灯・中央支柱防眩板・門型案内標識・高架橋脚・沿道ビル群を構築する。"""
+    """セクター別の街灯・夜景PointLight・工事通行止め・中央支柱防眩板・門型案内標識・高架橋脚・長大橋主塔・沿道ビル群を構築する。"""
     objs: list[dict[str, Any]] = []
-    counts = {"streetlights": 0, "median_posts": 0, "gantries": 0, "piers": 0, "buildings": 0}
+    counts = {
+        "streetlights": 0,
+        "median_posts": 0,
+        "gantries": 0,
+        "piers": 0,
+        "buildings": 0,
+        "roadworks": 0,
+        "lights": 0,
+    }
     occupied_cells: set[tuple[int, int]] = set()
-    road_pts_2d = [(samples[i]["pos"][0], samples[i]["pos"][1]) for i in range(0, len(samples), 2)]
+    road_pts_2d = avoid_pts_2d if avoid_pts_2d is not None else [
+        (samples[i]["pos"][0], samples[i]["pos"][1]) for i in range(0, len(samples), 2)
+    ]
+    # O(1) 近傍探索用の道路回避グリッド (40m セル)
+    avoid_grid: dict[tuple[int, int], list[tuple[float, float]]] = {}
+    for rx, ry in road_pts_2d:
+        avoid_grid.setdefault((int(math.floor(rx / 40.0)), int(math.floor(ry / 40.0))), []).append((rx, ry))
+
+    # 未収録路線分岐の「道路工事により通行止め」配置マップ
+    roadwork_idx_map: dict[int, tuple[str, int]] = {}
+    if roadwork_specs:
+        for rw_idx, rw_label, rw_side in roadwork_specs:
+            roadwork_idx_map[rw_idx] = (rw_label, rw_side)
+    elif cp_to_sample:
+        roadwork_jct_sides: dict[str, int] = {
+            "edobashi_jct": 1,
+            "kyobashi_jct": -1,
+            "shiodome_jct": -1,
+            "ichinohashi_jct": -1,
+            "tanimachi_jct": -1,
+            "takebashi_jct": -1,
+        }
+        for cp_name, side_sgn in roadwork_jct_sides.items():
+            if cp_name in cp_to_sample:
+                roadwork_idx_map[cp_to_sample[cp_name]] = (cp_name, side_sgn)
+
+    terminal_closure_map: dict[int, str] = {}
+    if terminal_closures:
+        for tc_idx, tc_kind in terminal_closures:
+            terminal_closure_map[int(tc_idx)] = str(tc_kind)
+
+    pylon_placements = bridge_pylon_placements or {}
+
+    is_urban = density_mode == "urban"
+    med_stride = 2 if is_urban else 3
+    lamp_stride = 4 if is_urban else 5
+    light_stride = 8 if is_urban else 12
+    gantry_stride = 60 if is_urban else 90
+    pier_stride = 5 if is_urban else 6
+    bldg_stride = 3 if is_urban else 9
+    gantry_scale_x = round(half_w / 10.5, 4)
+    pal_cx, pal_cy = palace_center_xy
 
     def rot_from_frame(samp: dict[str, Any]) -> list[float]:
         r, t, u = samp["R"], samp["T"], samp["U"]
@@ -743,8 +1345,8 @@ def build_sector_scenery_objects(
         samp = samples[idx]
         struct_type = samp["structure"]
 
-        # 1) 中央分離帯 支柱＆防眩板ユニット (20mピッチ・全区間、低い縁石上に接地)
-        if idx % 2 == 0:
+        # 1) 中央分離帯 支柱＆防眩板ユニット
+        if idx % med_stride == 0:
             mp = cross_point(samp, 0.0, 0.0)
             objs.append({
                 "name": f"{sector_id}_medpost_{idx:04d}",
@@ -760,8 +1362,8 @@ def build_sector_scenery_objects(
             })
             counts["median_posts"] += 1
 
-        # 2) 首都高Y字ツイン街灯 (40mピッチ、トンネル以外、縁石上 v=0.22 に接地)
-        if struct_type != "tunnel" and idx % 4 == 0:
+        # 2) 首都高Y字ツイン街灯 (トンネル以外、縁石上 v=0.22 に接地)
+        if struct_type != "tunnel" and idx % lamp_stride == 0:
             lp = cross_point(samp, 0.0, 0.22)
             objs.append({
                 "name": f"{sector_id}_lamp_{idx:04d}",
@@ -777,8 +1379,135 @@ def build_sector_scenery_objects(
             })
             counts["streetlights"] += 1
 
-        # 3) 首都高 門型案内標識ガントリー (約600mおき、トンネル以外)
-        if struct_type != "tunnel" and idx % 60 == 25:
+        # 2b) 夜景対応 軽量 PointLight (影なし: 街灯 / トンネルナトリウム灯)
+        if struct_type != "tunnel" and idx % light_stride == 0:
+            pl_pos = cross_point(samp, 0.0, 7.5)
+            objs.append({
+                "name": f"{sector_id}_nightlight_{idx:04d}",
+                "class": "PointLight",
+                "persistentId": deterministic_uuid(f"light:street:{sector_id}:{idx}"),
+                "__parent": scene_group,
+                "position": [round(pl_pos[0], 4), round(pl_pos[1], 4), round(pl_pos[2], 4)],
+                "rotationMatrix": [1, 0, 0, 0, 1, 0, 0, 0, 1],
+                "color": [1.0, 0.90, 0.72, 1.0],
+                "brightness": 1.35,
+                "radius": 42.0,
+                "castShadows": False,
+                "isEnabled": True,
+                "priority": 2,
+            })
+            counts["lights"] += 1
+        elif struct_type == "tunnel" and idx % 4 == 0:
+            tl_pos = cross_point(samp, 0.0, 4.6)
+            objs.append({
+                "name": f"{sector_id}_tunlight_{idx:04d}",
+                "class": "PointLight",
+                "persistentId": deterministic_uuid(f"light:tunnel:{sector_id}:{idx}"),
+                "__parent": scene_group,
+                "position": [round(tl_pos[0], 4), round(tl_pos[1], 4), round(tl_pos[2], 4)],
+                "rotationMatrix": [1, 0, 0, 0, 1, 0, 0, 0, 1],
+                "color": [1.0, 0.62, 0.22, 1.0],
+                "brightness": 1.55,
+                "radius": 32.0,
+                "castShadows": False,
+                "isEnabled": True,
+                "priority": 2,
+            })
+            counts["lights"] += 1
+
+        # 2c) 未収録路線分岐の「道路工事により通行止め」キット＆アンバー警告灯
+        if idx in roadwork_idx_map and struct_type != "tunnel":
+            cp_name, side_sgn = roadwork_idx_map[idx]
+            rw_u = side_sgn * (half_w - 0.65)
+            rw_pos = cross_point(samp, rw_u, 0.0)
+            objs.append({
+                "name": f"{sector_id}_roadwork_{cp_name}",
+                "class": "TSStatic",
+                "persistentId": deterministic_uuid(f"prop:roadwork:{sector_id}:{cp_name}"),
+                "__parent": scene_group,
+                "position": [round(rw_pos[0], 4), round(rw_pos[1], 4), round(rw_pos[2], 4)],
+                "rotationMatrix": rot_from_frame(samp),
+                "scale": [1, 1, 1],
+                "shapeName": "/levels/c1_loop_jp/art/shapes/props/c1_roadwork_closed_set.dae",
+                "collisionType": "None",
+                "decalType": "None",
+            })
+            rw_light_pos = cross_point(samp, rw_u, 2.4)
+            objs.append({
+                "name": f"{sector_id}_roadwork_light_{cp_name}",
+                "class": "PointLight",
+                "persistentId": deterministic_uuid(f"light:roadwork:{sector_id}:{cp_name}"),
+                "__parent": scene_group,
+                "position": [round(rw_light_pos[0], 4), round(rw_light_pos[1], 4), round(rw_light_pos[2], 4)],
+                "rotationMatrix": [1, 0, 0, 0, 1, 0, 0, 0, 1],
+                "color": [1.0, 0.52, 0.04, 1.0],
+                "brightness": 1.50,
+                "radius": 18.0,
+                "castShadows": False,
+                "isEnabled": True,
+                "priority": 2,
+            })
+            counts["roadworks"] += 1
+            counts["lights"] += 1
+
+        # 2d) 独立路線終端の全幅工事封鎖セット (roadwork_closures と重複しない終端専用)
+        if idx in terminal_closure_map:
+            end_kind = terminal_closure_map[idx]
+            # 終端壁の手前側 (start=+4.2m, end=-4.2m) に配置して路面内に収め、進入車方向へ正対させる
+            t_vec = samp["T"]
+            r_vec = samp["R"]
+            u_vec = samp["U"]
+            inward_sgn = 1.0 if end_kind == "start" else -1.0
+            face_sgn = -1.0 if end_kind == "start" else 1.0
+            term_rot = [
+                round(r_vec[0] * face_sgn, 6), round(r_vec[1] * face_sgn, 6), round(r_vec[2] * face_sgn, 6),
+                round(t_vec[0] * face_sgn, 6), round(t_vec[1] * face_sgn, 6), round(t_vec[2] * face_sgn, 6),
+                round(u_vec[0], 6), round(u_vec[1], 6), round(u_vec[2], 6),
+            ]
+            for lane_k, rw_u in enumerate((-5.25, 0.0, 5.25)):
+                base_pt = cross_point(samp, rw_u, 0.0)
+                rw_pos = (
+                    base_pt[0] + inward_sgn * 4.2 * t_vec[0],
+                    base_pt[1] + inward_sgn * 4.2 * t_vec[1],
+                    base_pt[2] + inward_sgn * 4.2 * t_vec[2],
+                )
+                objs.append({
+                    "name": f"{sector_id}_term_roadwork_{end_kind}_{lane_k}",
+                    "class": "TSStatic",
+                    "persistentId": deterministic_uuid(f"prop:term_roadwork:{sector_id}:{end_kind}:{lane_k}"),
+                    "__parent": scene_group,
+                    "position": [round(rw_pos[0], 4), round(rw_pos[1], 4), round(rw_pos[2], 4)],
+                    "rotationMatrix": term_rot,
+                    "scale": [1, 1, 1],
+                    "shapeName": "/levels/c1_loop_jp/art/shapes/props/c1_roadwork_closed_set.dae",
+                    "collisionType": "None",
+                    "decalType": "None",
+                })
+                counts["roadworks"] += 1
+            tl_base = cross_point(samp, 0.0, 2.4)
+            tl_pos = (
+                tl_base[0] + inward_sgn * 4.2 * t_vec[0],
+                tl_base[1] + inward_sgn * 4.2 * t_vec[1],
+                tl_base[2] + inward_sgn * 4.2 * t_vec[2],
+            )
+            objs.append({
+                "name": f"{sector_id}_term_roadwork_light_{end_kind}",
+                "class": "PointLight",
+                "persistentId": deterministic_uuid(f"light:term_roadwork:{sector_id}:{end_kind}"),
+                "__parent": scene_group,
+                "position": [round(tl_pos[0], 4), round(tl_pos[1], 4), round(tl_pos[2], 4)],
+                "rotationMatrix": [1, 0, 0, 0, 1, 0, 0, 0, 1],
+                "color": [1.0, 0.52, 0.04, 1.0],
+                "brightness": 1.65,
+                "radius": 24.0,
+                "castShadows": False,
+                "isEnabled": True,
+                "priority": 2,
+            })
+            counts["lights"] += 1
+
+        # 3) 首都高 門型案内標識ガントリー (トンネル以外・道路幅比例スケール)
+        if struct_type != "tunnel" and idx % gantry_stride == 25:
             gp = cross_point(samp, 0.0, 0.0)
             objs.append({
                 "name": f"{sector_id}_gantry_{idx:04d}",
@@ -787,15 +1516,15 @@ def build_sector_scenery_objects(
                 "__parent": scene_group,
                 "position": [round(gp[0], 4), round(gp[1], 4), round(gp[2], 4)],
                 "rotationMatrix": rot_from_frame(samp),
-                "scale": [1, 1, 1],
+                "scale": [gantry_scale_x, 1, 1],
                 "shapeName": "/levels/c1_loop_jp/art/shapes/props/c1_gantry_sign.dae",
                 "collisionType": "None",
                 "decalType": "None",
             })
             counts["gantries"] += 1
 
-        # 4) 高架T字橋脚 (50mピッチ、elevated 区間のみ)
-        if struct_type == "elevated" and idx % 5 == 0:
+        # 4) 高架T字橋脚 (elevated / bridge 区間)
+        if struct_type in ("elevated", "bridge") and idx % pier_stride == 0:
             pp = cross_point(samp, 0.0, -2.35)
             objs.append({
                 "name": f"{sector_id}_pier_{idx:04d}",
@@ -804,31 +1533,55 @@ def build_sector_scenery_objects(
                 "__parent": scene_group,
                 "position": [round(pp[0], 4), round(pp[1], 4), round(pp[2], 4)],
                 "rotationMatrix": rot_from_frame(samp),
-                "scale": [1, 1, 1],
+                "scale": [gantry_scale_x, 1, 1],
                 "shapeName": "/levels/c1_loop_jp/art/shapes/props/c1_viaduct_pier.dae",
                 "collisionType": "None",
                 "decalType": "None",
             })
             counts["piers"] += 1
 
-        # 5) 沿道都心ビル群 (30mごと、左右×2列、全道路点との干渉回避付き)
-        if idx % 3 == 0:
+        # 4b) 長大橋カスタム主塔ゲートタワー (各橋2本、水平鉛直フレーム + scale=[1,1,1])
+        pylon_prop = pylon_placements.get((route_id, idx))
+        if pylon_prop:
+            origin, rh, th = _pylon_plumb_frame(samp)
+            pylon_rot = [
+                round(rh[0], 6), round(rh[1], 6), 0,
+                round(th[0], 6), round(th[1], 6), 0,
+                0, 0, 1,
+            ]
+            objs.append({
+                "name": f"{sector_id}_bpylon_{pylon_prop}_{idx:04d}",
+                "class": "TSStatic",
+                "persistentId": deterministic_uuid(f"prop:bpylon:{route_id}:{pylon_prop}:{idx}"),
+                "__parent": scene_group,
+                "position": [round(origin[0], 4), round(origin[1], 4), round(origin[2], 4)],
+                "rotationMatrix": pylon_rot,
+                "scale": [1, 1, 1],
+                "shapeName": f"/levels/c1_loop_jp/art/shapes/props/{pylon_prop}.dae",
+                "collisionType": "None",
+                "decalType": "None",
+            })
+
+        # 5) 沿道都心ビル群 (全道路点との干渉回避・水域/皇居除外付き)
+        if idx % bldg_stride == 0 and struct_type != "bridge":
+            row_offsets = (37.0, 72.0) if is_urban else (44.0,)
             for side in (-1.0, 1.0):
-                for row_i, base_off in enumerate((37.0, 72.0)):
+                for row_i, base_off in enumerate(row_offsets):
                     h = _hash_u32(idx, int(side + 2), row_i + 17)
-                    if (h % 10) < 2:
+                    if (h % 10) < (2 if is_urban else 3):
                         continue
 
-                    lat_off = side * (base_off + (h % 13))
+                    lat_off = side * (base_off + (half_w - 10.5) + (h % 13))
                     bx = samp["pos"][0] + lat_off * samp["R"][0]
                     by = samp["pos"][1] + lat_off * samp["R"][1]
 
-                    if -680.0 <= bx <= 560.0 and -560.0 <= by <= 720.0:
+                    if (pal_cx - 680.0) <= bx <= (pal_cx + 560.0) and (pal_cy - 560.0) <= by <= (pal_cy + 720.0):
                         continue
-                    if (bx > 2200.0 and by < -800.0) or (bx > 1200.0 and by < -3200.0):
+                    coast_x = 1200.0 - 0.55 * by if by < 8000.0 else 1800.0 - 0.1 * (by - 8000.0)
+                    if (bx > 2200.0 and by < 8200.0) or (bx > coast_x and by < 4000.0 and bx > -6800.0):
                         continue
 
-                    cell = (int(math.floor(bx / 26.0)), int(math.floor(by / 26.0)))
+                    cell = (int(math.floor(bx / 28.0)), int(math.floor(by / 28.0)))
                     if cell in occupied_cells:
                         continue
 
@@ -869,14 +1622,22 @@ def build_sector_scenery_objects(
                         sz = 0.75 + ((h >> 18) % 8) * 0.12
 
                     footprint_rad = 0.5 * math.hypot(bw * sx, bd * sy)
-                    safe_dist_sq = (15.5 + footprint_rad) ** 2
+                    safe_dist = max(17.5, half_w + 6.0) + footprint_rad
+                    safe_dist_sq = safe_dist * safe_dist
 
                     too_close = False
-                    for rx, ry in road_pts_2d:
-                        dx = bx - rx
-                        dy = by - ry
-                        if dx * dx + dy * dy < safe_dist_sq:
-                            too_close = True
+                    bcx, bcy = int(math.floor(bx / 40.0)), int(math.floor(by / 40.0))
+                    for gx in range(bcx - 1, bcx + 2):
+                        for gy in range(bcy - 1, bcy + 2):
+                            for rx, ry in avoid_grid.get((gx, gy), ()):
+                                dx = bx - rx
+                                dy = by - ry
+                                if dx * dx + dy * dy < safe_dist_sq:
+                                    too_close = True
+                                    break
+                            if too_close:
+                                break
+                        if too_close:
                             break
                     if too_close:
                         continue

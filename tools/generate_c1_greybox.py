@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import math
+import shutil
 import struct
 import sys
 import uuid
@@ -27,10 +28,12 @@ TOOLS_DIR = Path(__file__).resolve().parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
+import network_builder  # noqa: E402
 import scenery_builder  # noqa: E402
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_PATH = ROOT_DIR / "data" / "c1_centerline.json"
+NETWORK_PATH = ROOT_DIR / "data" / "shutoko_network.json"
 LEVEL_DIR = ROOT_DIR / "levels" / "c1_loop_jp"
 UUID_NAMESPACE = uuid.UUID("8f4e2a10-6c3b-4d91-9b2e-1a7c3f01c100")
 
@@ -216,6 +219,8 @@ def build_resampled_loop(data: dict[str, Any]) -> tuple[list[dict[str, Any]], di
         samples[k]["T"] = tangent
         samples[k]["R"] = right
         samples[k]["U"] = up
+        samples[k]["open_left"] = False
+        samples[k]["open_right"] = False
 
         # 水平曲率半径の概算 (3点外接円) とカーブ方向 (left=1, right=-1)
         v1 = (p_curr[0] - p_prev[0], p_curr[1] - p_prev[1], 0.0)
@@ -430,6 +435,27 @@ def add_extruded_box_segment(
         )
 
 
+def lerp_sample(sa: dict[str, Any], sb: dict[str, Any], frac: float, s_b_eff: float | None = None) -> dict[str, Any]:
+    """2サンプル点間を補間した中間サンプルを生成する（エキスパンションジョイント分割用）。"""
+    sa_s = float(sa["s_m"])
+    sb_s = float(sb["s_m"]) if s_b_eff is None else s_b_eff
+    pos = v_add(v_scale(sa["pos"], 1.0 - frac), v_scale(sb["pos"], frac))
+    t_vec = v_norm(v_add(v_scale(sa["T"], 1.0 - frac), v_scale(sb["T"], frac)))
+    r_vec = v_norm(v_add(v_scale(sa["R"], 1.0 - frac), v_scale(sb["R"], frac)))
+    u_vec = v_norm(v_add(v_scale(sa["U"], 1.0 - frac), v_scale(sb["U"], frac)))
+    return {
+        "idx": sa["idx"],
+        "s_m": sa_s + (sb_s - sa_s) * frac,
+        "pos": pos,
+        "bank_deg": float(sa["bank_deg"]) * (1.0 - frac) + float(sb["bank_deg"]) * frac,
+        "sector_id": sa["sector_id"],
+        "structure": sa["structure"],
+        "T": t_vec,
+        "R": r_vec,
+        "U": u_vec,
+    }
+
+
 def add_colmesh_profile_segment(
     mb: MeshBuilder,
     sa: dict[str, Any],
@@ -441,6 +467,7 @@ def add_colmesh_profile_segment(
     uv_vr_b: float,
     uv_vw_a: float,
     uv_vw_b: float,
+    road_mat: str = "c1_asphalt_road",
 ) -> None:
     """
     水密・T-junctionゼロの12辺マニフォールド断面として Colmesh-1 を生成する。
@@ -484,11 +511,11 @@ def add_colmesh_profile_segment(
         )
 
     # 共通: 路面＋中央分離帯 (5辺, 10 tris/seg)
-    add_strip(-col_inner_u, 0.0, -col_med_half, 0.0, "c1_asphalt_road", u_avg, 0.0, 0.5, uv_vr_a, uv_vr_b)
+    add_strip(-col_inner_u, 0.0, -col_med_half, 0.0, road_mat, u_avg, 0.0, 0.5, uv_vr_a, uv_vr_b)
     add_strip(-col_med_half, 0.0, -col_med_half, col_med_h, "c1_col_wall", v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
     add_strip(-col_med_half, col_med_h, col_med_half, col_med_h, "c1_col_wall", u_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
     add_strip(col_med_half, col_med_h, col_med_half, 0.0, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
-    add_strip(col_med_half, 0.0, col_inner_u, 0.0, "c1_asphalt_road", u_avg, 0.5, 1.0, uv_vr_a, uv_vr_b)
+    add_strip(col_med_half, 0.0, col_inner_u, 0.0, road_mat, u_avg, 0.5, 1.0, uv_vr_a, uv_vr_b)
 
     if struct_type != "tunnel":
         # elevated / trench 外壁＋床板下面 (7辺, 14 tris/seg)
@@ -534,7 +561,9 @@ def build_sector_meshes(
     uv_pitch_road = 16.0  # 16m でテクスチャV=1ループ
     uv_pitch_wall = 8.0
 
-    for idx in seg_indices:
+    prev_state: tuple[str, bool, bool, bool] | None = None
+
+    for pos_i, idx in enumerate(seg_indices):
         sa = samples[idx]
         sb = samples[(idx + 1) % n_all]
         s_a = sa["s_m"]
@@ -545,66 +574,139 @@ def build_sector_meshes(
         vw_a = s_a / uv_pitch_wall
         vw_b = s_b / uv_pitch_wall
 
-        # 1) Visual: 路面＋高架床板
-        add_extruded_box_segment(
-            vis, sa, sb,
-            -half_w, half_w, -deck_t, 0.0,
-            mat_top="c1_asphalt_road", mat_sides="c1_barrier_wall",
-            cap_start=False, cap_end=False,
-            uv_v_a=vr_a, uv_v_b=vr_b, uv_u_range=(0.0, 1.0),
-        )
-        # Visual: 外側壁（トンネル外はコンクリート地覆 0..0.50 + アルミ防音壁 0.50..1.48 + 金属笠木）
-        if sa["structure"] != "tunnel":
-            # 左側 地覆 + 防音パネル
+        open_l = bool(sa.get("open_left", False))
+        open_r = bool(sa.get("open_right", False))
+        curr_state = (str(sa["structure"]), open_l, open_r, True)
+
+        if prev_state is not None and prev_state != curr_state:
+            network_builder._emit_colmesh_transition_caps(
+                col, sa, half_w, wall_t, deck_t, prev_state, curr_state, cross_point
+            )
+            st_p, ol_p, or_p, _ = prev_state
+            if ol_p != open_l:
+                vh = 5.2 if (st_p == "tunnel" or sa["structure"] == "tunnel") else 1.48
+                network_builder._emit_cap_poly_2d(
+                    vis, sa,
+                    [(-half_w - wall_t, -0.05), (-half_w, -0.05), (-half_w, vh), (-half_w - wall_t, vh)],
+                    1.0 if (not ol_p and open_l) else -1.0,
+                    "c1_tunnel_wall" if vh > 2.0 else "c1_barrier_wall",
+                    cross_point,
+                )
+            if or_p != open_r:
+                vh = 5.2 if (st_p == "tunnel" or sa["structure"] == "tunnel") else 1.48
+                network_builder._emit_cap_poly_2d(
+                    vis, sa,
+                    [(half_w, -0.05), (half_w + wall_t, -0.05), (half_w + wall_t, vh), (half_w, vh)],
+                    1.0 if (not or_p and open_r) else -1.0,
+                    "c1_tunnel_wall" if vh > 2.0 else "c1_barrier_wall",
+                    cross_point,
+                )
+
+        if pos_i == 0:
+            s_prev = samples[(idx - 1) % n_all]
+            if bool(s_prev.get("open_left", False)) and not open_l:
+                vh = 5.2 if sa["structure"] == "tunnel" else 1.48
+                network_builder._emit_cap_poly_2d(
+                    vis, sa,
+                    [(-half_w - wall_t, -0.05), (-half_w, -0.05), (-half_w, vh), (-half_w - wall_t, vh)],
+                    -1.0,
+                    "c1_tunnel_wall" if vh > 2.0 else "c1_barrier_wall",
+                    cross_point,
+                )
+            if bool(s_prev.get("open_right", False)) and not open_r:
+                vh = 5.2 if sa["structure"] == "tunnel" else 1.48
+                network_builder._emit_cap_poly_2d(
+                    vis, sa,
+                    [(half_w, -0.05), (half_w + wall_t, -0.05), (half_w + wall_t, vh), (half_w, vh)],
+                    -1.0,
+                    "c1_tunnel_wall" if vh > 2.0 else "c1_barrier_wall",
+                    cross_point,
+                )
+            network_builder._emit_colmesh_end_cap(
+                col, sa, half_w, wall_t, deck_t, True, open_l, open_r, -1.0, cross_point
+            )
+
+        # 1) Visual: 路面＋高架床板 (高架橋脚50mピッチでエキスパンションジョイント帯 0.6m を挿入)
+        has_joint = sa["structure"] == "elevated" and idx % 5 == 0
+        if has_joint:
+            s_mid = lerp_sample(sa, sb, 0.06, s_b)
+            vr_m = vr_a + (vr_b - vr_a) * 0.06
+            vw_m = vw_a + (vw_b - vw_a) * 0.06
             add_extruded_box_segment(
-                vis, sa, sb,
-                -half_w - wall_t, -half_w, -0.05, 0.50,
-                mat_top="c1_barrier_wall", mat_sides="c1_barrier_wall",
+                vis, sa, s_mid,
+                -half_w, half_w, -deck_t, 0.0,
+                mat_top="c1_expansion_joint", mat_sides="c1_barrier_wall",
                 cap_start=False, cap_end=False,
-                uv_v_a=vw_a, uv_v_b=vw_b,
-                include_top=False,
+                uv_v_a=0.0, uv_v_b=1.0, uv_u_range=(0.0, 1.0),
             )
             add_extruded_box_segment(
-                vis, sa, sb,
-                -half_w - wall_t, -half_w, 0.50, 1.48,
-                mat_top="c1_guardrail_metal", mat_sides="c1_soundbarrier_panel",
+                vis, s_mid, sb,
+                -half_w, half_w, -deck_t, 0.0,
+                mat_top="c1_asphalt_road", mat_sides="c1_barrier_wall",
                 cap_start=False, cap_end=False,
-                uv_v_a=vw_a, uv_v_b=vw_b,
-                include_bottom=False,
-            )
-            # 右側 地覆 + 防音パネル
-            add_extruded_box_segment(
-                vis, sa, sb,
-                half_w, half_w + wall_t, -0.05, 0.50,
-                mat_top="c1_barrier_wall", mat_sides="c1_barrier_wall",
-                cap_start=False, cap_end=False,
-                uv_v_a=vw_a, uv_v_b=vw_b,
-                include_top=False,
-            )
-            add_extruded_box_segment(
-                vis, sa, sb,
-                half_w, half_w + wall_t, 0.50, 1.48,
-                mat_top="c1_guardrail_metal", mat_sides="c1_soundbarrier_panel",
-                cap_start=False, cap_end=False,
-                uv_v_a=vw_a, uv_v_b=vw_b,
-                include_bottom=False,
+                uv_v_a=vr_m, uv_v_b=vr_b, uv_u_range=(0.0, 1.0),
             )
         else:
-            # トンネル内はコンクリート側壁 (0..1.3m)
             add_extruded_box_segment(
                 vis, sa, sb,
-                -half_w - wall_t, -half_w, -0.05, wall_h,
-                mat_top="c1_barrier_wall", mat_sides="c1_barrier_wall",
+                -half_w, half_w, -deck_t, 0.0,
+                mat_top="c1_asphalt_road", mat_sides="c1_barrier_wall",
                 cap_start=False, cap_end=False,
-                uv_v_a=vw_a, uv_v_b=vw_b,
+                uv_v_a=vr_a, uv_v_b=vr_b, uv_u_range=(0.0, 1.0),
             )
-            add_extruded_box_segment(
-                vis, sa, sb,
-                half_w, half_w + wall_t, -0.05, wall_h,
-                mat_top="c1_barrier_wall", mat_sides="c1_barrier_wall",
-                cap_start=False, cap_end=False,
-                uv_v_a=vw_a, uv_v_b=vw_b,
-            )
+        # Visual: 外側壁（トンネル外はコンクリート地覆 0..0.50 + アルミ防音壁 0.50..1.48 + 金属笠木、開口側は省略）
+        if sa["structure"] != "tunnel":
+            if not open_l:
+                add_extruded_box_segment(
+                    vis, sa, sb,
+                    -half_w - wall_t, -half_w, -0.05, 0.50,
+                    mat_top="c1_barrier_wall", mat_sides="c1_barrier_wall",
+                    cap_start=False, cap_end=False,
+                    uv_v_a=vw_a, uv_v_b=vw_b,
+                    include_top=False,
+                )
+                add_extruded_box_segment(
+                    vis, sa, sb,
+                    -half_w - wall_t, -half_w, 0.50, 1.48,
+                    mat_top="c1_guardrail_metal", mat_sides="c1_soundbarrier_panel",
+                    cap_start=False, cap_end=False,
+                    uv_v_a=vw_a, uv_v_b=vw_b,
+                    include_bottom=False,
+                )
+            if not open_r:
+                add_extruded_box_segment(
+                    vis, sa, sb,
+                    half_w, half_w + wall_t, -0.05, 0.50,
+                    mat_top="c1_barrier_wall", mat_sides="c1_barrier_wall",
+                    cap_start=False, cap_end=False,
+                    uv_v_a=vw_a, uv_v_b=vw_b,
+                    include_top=False,
+                )
+                add_extruded_box_segment(
+                    vis, sa, sb,
+                    half_w, half_w + wall_t, 0.50, 1.48,
+                    mat_top="c1_guardrail_metal", mat_sides="c1_soundbarrier_panel",
+                    cap_start=False, cap_end=False,
+                    uv_v_a=vw_a, uv_v_b=vw_b,
+                    include_bottom=False,
+                )
+        else:
+            if not open_l:
+                add_extruded_box_segment(
+                    vis, sa, sb,
+                    -half_w - wall_t, -half_w, -0.05, wall_h,
+                    mat_top="c1_barrier_wall", mat_sides="c1_barrier_wall",
+                    cap_start=False, cap_end=False,
+                    uv_v_a=vw_a, uv_v_b=vw_b,
+                )
+            if not open_r:
+                add_extruded_box_segment(
+                    vis, sa, sb,
+                    half_w, half_w + wall_t, -0.05, wall_h,
+                    mat_top="c1_barrier_wall", mat_sides="c1_barrier_wall",
+                    cap_start=False, cap_end=False,
+                    uv_v_a=vw_a, uv_v_b=vw_b,
+                )
 
         # Visual: 中央分離帯（脱「石の塊」：低い縁石 0..0.24m + 2段金属ガードレール）
         add_extruded_box_segment(
@@ -617,23 +719,25 @@ def build_sector_meshes(
         )
         gr_a = s_a / 4.0
         gr_b = s_b / 4.0
-        # 外側壁Wビームガードレール（車道側立体張出し）
-        add_extruded_box_segment(
-            vis, sa, sb,
-            -half_w, -half_w + 0.14, 0.46, 0.88,
-            mat_top="c1_guardrail_metal", mat_sides="c1_guardrail_metal",
-            cap_start=False, cap_end=False,
-            uv_v_a=gr_a, uv_v_b=gr_b,
-            include_left=False,
-        )
-        add_extruded_box_segment(
-            vis, sa, sb,
-            half_w - 0.14, half_w, 0.46, 0.88,
-            mat_top="c1_guardrail_metal", mat_sides="c1_guardrail_metal",
-            cap_start=False, cap_end=False,
-            uv_v_a=gr_a, uv_v_b=gr_b,
-            include_right=False,
-        )
+        # 外側壁Wビームガードレール（車道側立体張出し、開口側は省略）
+        if not open_l:
+            add_extruded_box_segment(
+                vis, sa, sb,
+                -half_w, -half_w + 0.14, 0.46, 0.88,
+                mat_top="c1_guardrail_metal", mat_sides="c1_guardrail_metal",
+                cap_start=False, cap_end=False,
+                uv_v_a=gr_a, uv_v_b=gr_b,
+                include_left=False,
+            )
+        if not open_r:
+            add_extruded_box_segment(
+                vis, sa, sb,
+                half_w - 0.14, half_w, 0.46, 0.88,
+                mat_top="c1_guardrail_metal", mat_sides="c1_guardrail_metal",
+                cap_start=False, cap_end=False,
+                uv_v_a=gr_a, uv_v_b=gr_b,
+                include_right=False,
+            )
         # 中央分離帯 2段金属ガードレール（下段 0.44..0.62, 上段 0.68..0.86、抜けのあるリアル構造）
         for v_lo, v_hi in ((0.44, 0.62), (0.68, 0.86)):
             add_extruded_box_segment(
@@ -653,11 +757,11 @@ def build_sector_meshes(
                 include_left=False,
             )
 
-        # Visual: 急カーブ視線誘導シェブロン板 (半径 < 220m の外周防音壁上部、車道側へはみ出さない)
+        # Visual: 急カーブ視線誘導シェブロン板 (半径 < 220m の外周防音壁上部、車道側へはみ出さない、開口側は省略)
         if sa.get("curve_radius_m", 9999.0) < 220.0 and sa.get("curve_dir", 0) != 0 and sa["structure"] != "tunnel":
             chev_a = s_a / 6.0
             chev_b = s_b / 6.0
-            if sa["curve_dir"] > 0:
+            if sa["curve_dir"] > 0 and not open_r:
                 add_extruded_box_segment(
                     vis, sa, sb,
                     half_w, half_w + 0.12, 1.48, 2.08,
@@ -666,7 +770,7 @@ def build_sector_meshes(
                     uv_v_a=chev_a, uv_v_b=chev_b,
                     include_bottom=False,
                 )
-            else:
+            elif sa["curve_dir"] < 0 and not open_l:
                 add_extruded_box_segment(
                     vis, sa, sb,
                     -half_w - 0.12, -half_w, 1.48, 2.08,
@@ -687,43 +791,47 @@ def build_sector_meshes(
                 include_top=False,
             )
 
-        # Visual: 掘割擁壁 (trench 区間、-5.5m 都市地面以下に確実に接地)
+        # Visual: 掘割擁壁 (trench 区間、-5.5m 都市地面以下に確実に接地、開口側は省略)
         elif sa["structure"] == "trench":
-            add_extruded_box_segment(
-                vis, sa, sb,
-                -half_w - wall_t - 1.1, -half_w - wall_t, -18.0, 5.2,
-                mat_top="c1_concrete_pier", mat_sides="c1_barrier_wall",
-                cap_start=False, cap_end=False,
-                uv_v_a=vw_a, uv_v_b=vw_b,
-                include_bottom=False,
-            )
-            add_extruded_box_segment(
-                vis, sa, sb,
-                half_w + wall_t, half_w + wall_t + 1.1, -18.0, 5.2,
-                mat_top="c1_concrete_pier", mat_sides="c1_barrier_wall",
-                cap_start=False, cap_end=False,
-                uv_v_a=vw_a, uv_v_b=vw_b,
-                include_bottom=False,
-            )
+            if not open_l:
+                add_extruded_box_segment(
+                    vis, sa, sb,
+                    -half_w - wall_t - 1.1, -half_w - wall_t, -18.0, 5.2,
+                    mat_top="c1_concrete_pier", mat_sides="c1_barrier_wall",
+                    cap_start=False, cap_end=False,
+                    uv_v_a=vw_a, uv_v_b=vw_b,
+                    include_bottom=False,
+                )
+            if not open_r:
+                add_extruded_box_segment(
+                    vis, sa, sb,
+                    half_w + wall_t, half_w + wall_t + 1.1, -18.0, 5.2,
+                    mat_top="c1_concrete_pier", mat_sides="c1_barrier_wall",
+                    cap_start=False, cap_end=False,
+                    uv_v_a=vw_a, uv_v_b=vw_b,
+                    include_bottom=False,
+                )
 
         # Visual: トンネル区間の屋根・側壁上部・ナトリウム照明帯
         elif sa["structure"] == "tunnel":
-            add_extruded_box_segment(
-                vis, sa, sb,
-                -half_w - wall_t, -half_w, wall_h, 5.2,
-                mat_top="c1_tunnel_wall", mat_sides="c1_tunnel_wall",
-                cap_start=False, cap_end=False,
-                uv_v_a=vw_a, uv_v_b=vw_b,
-                include_bottom=False,
-            )
-            add_extruded_box_segment(
-                vis, sa, sb,
-                half_w, half_w + wall_t, wall_h, 5.2,
-                mat_top="c1_tunnel_wall", mat_sides="c1_tunnel_wall",
-                cap_start=False, cap_end=False,
-                uv_v_a=vw_a, uv_v_b=vw_b,
-                include_bottom=False,
-            )
+            if not open_l:
+                add_extruded_box_segment(
+                    vis, sa, sb,
+                    -half_w - wall_t, -half_w, wall_h, 5.2,
+                    mat_top="c1_tunnel_wall", mat_sides="c1_tunnel_wall",
+                    cap_start=False, cap_end=False,
+                    uv_v_a=vw_a, uv_v_b=vw_b,
+                    include_bottom=False,
+                )
+            if not open_r:
+                add_extruded_box_segment(
+                    vis, sa, sb,
+                    half_w, half_w + wall_t, wall_h, 5.2,
+                    mat_top="c1_tunnel_wall", mat_sides="c1_tunnel_wall",
+                    cap_start=False, cap_end=False,
+                    uv_v_a=vw_a, uv_v_b=vw_b,
+                    include_bottom=False,
+                )
             add_extruded_box_segment(
                 vis, sa, sb,
                 -half_w - wall_t, half_w + wall_t, 5.2, 5.8,
@@ -743,12 +851,66 @@ def build_sector_meshes(
                         include_top=False,
                     )
 
-        # 2) Colmesh-1: 水密12辺マニフォールド・低摩擦壁・内部キャップなし
-        add_colmesh_profile_segment(
-            col, sa, sb,
-            half_w, wall_t, deck_t,
-            vr_a, vr_b, vw_a, vw_b,
-        )
+        # 2) Colmesh-1: 水密12辺マニフォールド・低摩擦壁・壁開口対応（ジョイント部は物理マテリアル切替）
+        split_v: float | None = None
+        if pos_i + 1 < len(seg_indices):
+            s_next = samples[seg_indices[pos_i + 1]]
+            wh_here = 5.2 if sa["structure"] in ("trench", "tunnel") else 2.8
+            wh_next = 5.2 if s_next["structure"] in ("trench", "tunnel") else 2.8
+            if wh_here > wh_next:
+                split_v = wh_next
+        if prev_state is not None:
+            wh_prev = 5.2 if prev_state[0] in ("trench", "tunnel") else 2.8
+            wh_here = 5.2 if sa["structure"] in ("trench", "tunnel") else 2.8
+            if wh_here > wh_prev:
+                split_v = wh_prev
+
+        if has_joint and not open_l and not open_r:
+            network_builder.add_colmesh_profile_ex(
+                col, sa, s_mid,
+                half_w, wall_t, deck_t,
+                0.0, 1.0, vw_a, vw_m, cross_point,
+                road_mat="c1_expansion_joint", has_median=True, open_left=open_l, open_right=open_r, split_wall_v=split_v,
+            )
+            network_builder.add_colmesh_profile_ex(
+                col, s_mid, sb,
+                half_w, wall_t, deck_t,
+                vr_m, vr_b, vw_m, vw_b, cross_point,
+                road_mat="c1_asphalt_road", has_median=True, open_left=open_l, open_right=open_r, split_wall_v=split_v,
+            )
+        else:
+            network_builder.add_colmesh_profile_ex(
+                col, sa, sb,
+                half_w, wall_t, deck_t,
+                vr_a, vr_b, vw_a, vw_b, cross_point,
+                road_mat="c1_asphalt_road", has_median=True, open_left=open_l, open_right=open_r, split_wall_v=split_v,
+            )
+
+        if pos_i == len(seg_indices) - 1:
+            sb_cap = sb if sb["structure"] == sa["structure"] else {**sb, "structure": sa["structure"]}
+            network_builder._emit_colmesh_end_cap(
+                col, sb_cap, half_w, wall_t, deck_t, True, open_l, open_r, 1.0, cross_point
+            )
+            if not open_l and bool(sb.get("open_left", False)):
+                vh = 5.2 if sa["structure"] == "tunnel" else 1.48
+                network_builder._emit_cap_poly_2d(
+                    vis, sb,
+                    [(-half_w - wall_t, -0.05), (-half_w, -0.05), (-half_w, vh), (-half_w - wall_t, vh)],
+                    1.0,
+                    "c1_tunnel_wall" if vh > 2.0 else "c1_barrier_wall",
+                    cross_point,
+                )
+            if not open_r and bool(sb.get("open_right", False)):
+                vh = 5.2 if sa["structure"] == "tunnel" else 1.48
+                network_builder._emit_cap_poly_2d(
+                    vis, sb,
+                    [(half_w, -0.05), (half_w + wall_t, -0.05), (half_w + wall_t, vh), (half_w, vh)],
+                    1.0,
+                    "c1_tunnel_wall" if vh > 2.0 else "c1_barrier_wall",
+                    cross_point,
+                )
+
+        prev_state = curr_state
 
     # 3) LOD (visual_a100): 3ステップおきに間引いた軽量メッシュ
     stride = 3
@@ -764,9 +926,12 @@ def build_sector_meshes(
         s_b = sb["s_m"] if sb["s_m"] > s_a else sa["s_m"] + 30.0
         vr_a = s_a / uv_pitch_road
         vr_b = s_b / uv_pitch_road
-        # 簡易路面上面のみ＋簡易外壁（上面のみではなく薄いボックス）
+        # 簡易路面上面のみ＋簡易外壁（上面のみではなく薄いボックス、開口側は省略）
         r_avg = v_norm(v_add(sa["R"], sb["R"]))
         u_avg = v_norm(v_add(sa["U"], sb["U"]))
+        step_cnt = (idx_b - idx_a) % n_all or 1
+        lod_open_l = any(bool(samples[(idx_a + d) % n_all].get("open_left", False)) for d in range(step_cnt))
+        lod_open_r = any(bool(samples[(idx_a + d) % n_all].get("open_right", False)) for d in range(step_cnt))
         lod.add_quad(
             "c1_asphalt_road",
             cross_point(sa, -half_w, 0.0),
@@ -777,25 +942,27 @@ def build_sector_meshes(
             u_avg,
         )
         # 左壁内側
-        lod.add_quad(
-            "c1_barrier_wall",
-            cross_point(sa, -half_w, 0.0),
-            cross_point(sb, -half_w, 0.0),
-            cross_point(sb, -half_w, wall_h),
-            cross_point(sa, -half_w, wall_h),
-            (0.0, vr_a), (0.0, vr_b), (1.0, vr_b), (1.0, vr_a),
-            r_avg,
-        )
+        if not lod_open_l:
+            lod.add_quad(
+                "c1_barrier_wall",
+                cross_point(sa, -half_w, 0.0),
+                cross_point(sb, -half_w, 0.0),
+                cross_point(sb, -half_w, wall_h),
+                cross_point(sa, -half_w, wall_h),
+                (0.0, vr_a), (0.0, vr_b), (1.0, vr_b), (1.0, vr_a),
+                r_avg,
+            )
         # 右壁内側
-        lod.add_quad(
-            "c1_barrier_wall",
-            cross_point(sb, half_w, 0.0),
-            cross_point(sa, half_w, 0.0),
-            cross_point(sa, half_w, wall_h),
-            cross_point(sb, half_w, wall_h),
-            (0.0, vr_b), (0.0, vr_a), (1.0, vr_a), (1.0, vr_b),
-            v_scale(r_avg, -1.0),
-        )
+        if not lod_open_r:
+            lod.add_quad(
+                "c1_barrier_wall",
+                cross_point(sb, half_w, 0.0),
+                cross_point(sa, half_w, 0.0),
+                cross_point(sa, half_w, wall_h),
+                cross_point(sb, half_w, wall_h),
+                (0.0, vr_b), (0.0, vr_a), (1.0, vr_a), (1.0, vr_b),
+                v_scale(r_avg, -1.0),
+            )
 
     return vis, lod, col
 
@@ -946,8 +1113,14 @@ def write_png_rgba(path: Path, width: int, height: int, pixels: bytearray) -> No
     path.write_bytes(png_bytes)
 
 
-def generate_textures(samples: list[dict[str, Any]], sectors_meta: list[dict[str, Any]]) -> None:
-    """クリーンルーム・高精細 PBR 道路テクスチャとプレビュー画像を作成する。"""
+def generate_textures(
+    samples: list[dict[str, Any]],
+    sectors_meta: list[dict[str, Any]],
+    extra_routes: list[dict[str, Any]] | None = None,
+    ramps: list[dict[str, Any]] | None = None,
+    pa_metas: list[dict[str, Any]] | None = None,
+) -> None:
+    """クリーンルーム・高精細 PBR 道路テクスチャとプレビュー・ミニマップ画像を作成する。"""
     tex_dir = LEVEL_DIR / "art" / "textures"
 
     # 1) c1_asphalt_d.png (1024x1024): 21m幅リアル舗装（多重骨材・轍・ウェザリング・白線・伸縮継手）
@@ -1063,42 +1236,28 @@ def generate_textures(samples: list[dict[str, Any]], sectors_meta: list[dict[str
             buf[idx : idx + 4] = bytes((max(0, min(255, r)), max(0, min(255, g)), max(0, min(255, b)), 255))
     write_png_rgba(tex_dir / "c1_tunnel_d.png", w, h, buf)
 
-    # 4) c1_preview.png (1024x512): C1マッププレビュー画像
+    # 4) c1_preview.png (1024x512): 全首都高ネットワーク プレビュー画像
     pw, ph = 1024, 512
     pbuf = bytearray(pw * ph * 4)
     for y in range(ph):
         for x in range(pw):
             idx = (y * pw + x) * 4
-            # 夜間背景グラデーション + グリッド
             grid = (x % 64 == 0) or (y % 64 == 0)
             base_r, base_g, base_b = (26, 34, 48) if grid else (14, 19, 28)
             pbuf[idx : idx + 4] = bytes((base_r, base_g, base_b, 255))
 
-    xs = [s["pos"][0] for s in samples]
-    ys = [s["pos"][1] for s in samples]
+    all_preview_pts = [s["pos"] for s in samples]
+    if extra_routes:
+        for rt in extra_routes:
+            all_preview_pts.extend(s["pos"] for s in rt["samples"])
+    xs = [p[0] for p in all_preview_pts]
+    ys = [p[1] for p in all_preview_pts]
     min_x, max_x = min(xs), max(xs)
     min_y, max_y = min(ys), max(ys)
     span = max(max_x - min_x, max_y - min_y, 1.0)
-    scale = (ph * 0.78) / span
+    scale = (ph * 0.84) / span
     cx = (min_x + max_x) * 0.5
     cy = (min_y + max_y) * 0.5
-
-    sector_colors = {
-        sec["id"]: col
-        for sec, col in zip(
-            sectors_meta,
-            [
-                (255, 95, 86),
-                (255, 175, 64),
-                (240, 220, 75),
-                (105, 220, 120),
-                (70, 210, 210),
-                (90, 155, 255),
-                (170, 125, 255),
-                (255, 110, 200),
-            ],
-        )
-    }
 
     def draw_disc(px: int, py: int, rad: int, col: tuple[int, int, int]) -> None:
         for dy in range(-rad, rad + 1):
@@ -1111,12 +1270,90 @@ def generate_textures(samples: list[dict[str, Any]], sectors_meta: list[dict[str
                     i = (yy * pw + xx) * 4
                     pbuf[i : i + 4] = bytes((col[0], col[1], col[2], 255))
 
+    if ramps:
+        for rmp in ramps:
+            for s in rmp["samples"]:
+                sx = int(pw * 0.5 + (s["pos"][0] - cx) * scale)
+                sy = int(ph * 0.5 - (s["pos"][1] - cy) * scale)
+                draw_disc(sx, sy, 2, (200, 210, 225))
+    if extra_routes:
+        for rt in extra_routes:
+            col = tuple(rt["color_rgb"])
+            for s in rt["samples"]:
+                sx = int(pw * 0.5 + (s["pos"][0] - cx) * scale)
+                sy = int(ph * 0.5 - (s["pos"][1] - cy) * scale)
+                draw_disc(sx, sy, 2, col)
     for s in samples:
         sx = int(pw * 0.5 + (s["pos"][0] - cx) * scale)
         sy = int(ph * 0.5 - (s["pos"][1] - cy) * scale)
-        draw_disc(sx, sy, 4, sector_colors.get(s["sector_id"], (255, 255, 255)))
+        draw_disc(sx, sy, 3, (255, 95, 86))
+    if pa_metas:
+        for pm in pa_metas:
+            sp = pm["spawn_pos"]
+            sx = int(pw * 0.5 + (sp[0] - cx) * scale)
+            sy = int(ph * 0.5 - (sp[1] - cy) * scale)
+            draw_disc(sx, sy, 5, (255, 255, 255))
+            draw_disc(sx, sy, 3, (255, 50, 50))
 
     write_png_rgba(LEVEL_DIR / "c1_preview.png", pw, ph, pbuf)
+
+    # 5) minimap/c1_minimap.png (1024x1024): BeamNG ナビゲーションUI用ミニマップ (world [-22000..+22000])
+    mw, mh = 1024, 1024
+    mbuf = bytearray(mw * mh * 4)
+    mm_half = 22000.0
+    pal_cx, pal_cy = 253.0, 9452.0
+    for y in range(mh):
+        wy = mm_half - (y / mh) * (2.0 * mm_half)
+        for x in range(mw):
+            wx = -mm_half + (x / mw) * (2.0 * mm_half)
+            idx = (y * mw + x) * 4
+            coast_x = 1200.0 - 0.55 * wy if wy < 8000.0 else 1800.0 - 0.1 * (wy - 8000.0)
+            in_bay = (wx > 2200.0 and wy < 8200.0) or (wx > coast_x and wy < 4000.0 and wx > -6800.0)
+            if in_bay:
+                mbuf[idx : idx + 4] = bytes((18, 36, 62, 255))
+            elif (pal_cx - 680.0) <= wx <= (pal_cx + 560.0) and (pal_cy - 560.0) <= wy <= (pal_cy + 720.0):
+                mbuf[idx : idx + 4] = bytes((22, 46, 30, 255))
+            else:
+                grid = (abs(wx % 2000.0) < 60.0) or (abs(wy % 2000.0) < 60.0)
+                mbuf[idx : idx + 4] = bytes((28, 34, 46, 255) if grid else (18, 22, 32, 255))
+
+    def draw_mm_disc(px: int, py: int, rad: int, col: tuple[int, int, int]) -> None:
+        for dy in range(-rad, rad + 1):
+            yy = py + dy
+            if not (0 <= yy < mh):
+                continue
+            for dx in range(-rad, rad + 1):
+                xx = px + dx
+                if 0 <= xx < mw and dx * dx + dy * dy <= rad * rad:
+                    i = (yy * mw + xx) * 4
+                    mbuf[i : i + 4] = bytes((col[0], col[1], col[2], 255))
+
+    if ramps:
+        for rmp in ramps:
+            for s in rmp["samples"]:
+                mx = int((s["pos"][0] + mm_half) / (2.0 * mm_half) * mw)
+                my = int((mm_half - s["pos"][1]) / (2.0 * mm_half) * mh)
+                draw_mm_disc(mx, my, 2, (200, 210, 225))
+    if extra_routes:
+        for rt in extra_routes:
+            col = tuple(rt["color_rgb"])
+            for s in rt["samples"]:
+                mx = int((s["pos"][0] + mm_half) / (2.0 * mm_half) * mw)
+                my = int((mm_half - s["pos"][1]) / (2.0 * mm_half) * mh)
+                draw_mm_disc(mx, my, 2, col)
+    for s in samples:
+        mx = int((s["pos"][0] + mm_half) / (2.0 * mm_half) * mw)
+        my = int((mm_half - s["pos"][1]) / (2.0 * mm_half) * mh)
+        draw_mm_disc(mx, my, 3, (255, 95, 86))
+    if pa_metas:
+        for pm in pa_metas:
+            sp = pm["spawn_pos"]
+            mx = int((sp[0] + mm_half) / (2.0 * mm_half) * mw)
+            my = int((mm_half - sp[1]) / (2.0 * mm_half) * mh)
+            draw_mm_disc(mx, my, 5, (255, 255, 255))
+            draw_mm_disc(mx, my, 3, (255, 65, 65))
+
+    write_png_rgba(LEVEL_DIR / "minimap" / "c1_minimap.png", mw, mh, mbuf)
 
 
 def write_ndjson(path: Path, objects: list[dict[str, Any]]) -> None:
@@ -1139,6 +1376,16 @@ def generate_level_files(
     cp_to_sample: dict[str, int],
     stats: dict[str, float],
     sector_indices: dict[str, list[int]],
+    *,
+    extra_routes: list[dict[str, Any]] | None = None,
+    ramps: list[dict[str, Any]] | None = None,
+    pa_metas: list[dict[str, Any]] | None = None,
+    roadwork_by_route: dict[str, list[tuple[int, str, int]]] | None = None,
+    terminal_closures_by_route: dict[str, list[tuple[int, str]]] | None = None,
+    bridge_pylon_placements: dict[tuple[str, int], str] | None = None,
+    c1_sector_parts: dict[str, list[str]] | None = None,
+    all_road_pts_2d: list[tuple[float, float]] | None = None,
+    total_network_km: float = 14.30,
 ) -> None:
     """info.json, main.materials.json, 分割 items.level.json 群, map.json を生成する。"""
     sectors_meta = data["sectors"]
@@ -1188,6 +1435,22 @@ def generate_level_files(
             normal_map="/levels/c1_loop_jp/art/textures/c1_asphalt_n.png",
             roughness_map="/levels/c1_loop_jp/art/textures/c1_asphalt_r.png",
         ),
+        "c1_pa_asphalt": make_pbr_mat(
+            "c1_pa_asphalt", "ASPHALT", [1, 1, 1, 1], 1.0, 0.0,
+            base_map="/levels/c1_loop_jp/art/textures/c1_pa_asphalt_d.png",
+            normal_map="/levels/c1_loop_jp/art/textures/c1_pa_asphalt_n.png",
+            roughness_map="/levels/c1_loop_jp/art/textures/c1_pa_asphalt_r.png",
+        ),
+        "c1_pa_parking": make_pbr_mat(
+            "c1_pa_parking", "ASPHALT", [1, 1, 1, 1], 1.0, 0.0,
+            base_map="/levels/c1_loop_jp/art/textures/c1_pa_parking_d.png",
+            normal_map="/levels/c1_loop_jp/art/textures/c1_pa_parking_n.png",
+            roughness_map="/levels/c1_loop_jp/art/textures/c1_pa_parking_r.png",
+        ),
+        "c1_expansion_joint": make_pbr_mat(
+            "c1_expansion_joint", "C1_EXPANSION_JOINT", [1, 1, 1, 1], 0.45, 0.65,
+            base_map="/levels/c1_loop_jp/art/textures/c1_joint_d.png",
+        ),
         "c1_barrier_wall": make_pbr_mat(
             "c1_barrier_wall", "CONCRETE", [0.90, 0.90, 0.89, 1], 0.88, 0.0,
             base_map="/levels/c1_loop_jp/art/textures/c1_wall_d.png",
@@ -1235,6 +1498,22 @@ def generate_level_files(
             emissive_map="/levels/c1_loop_jp/art/textures/c1_chevron_d.png",
             emissive_factor=[0.22, 0.18, 0.03],
         ),
+        "c1_roadwork_barricade": make_pbr_mat(
+            "c1_roadwork_barricade", "METAL", [1, 1, 1, 1], 0.45, 0.2,
+            base_map="/levels/c1_loop_jp/art/textures/c1_roadwork_barricade_d.png",
+        ),
+        "c1_roadwork_arrow": make_pbr_mat(
+            "c1_roadwork_arrow", "METAL", [1, 1, 1, 1], 0.35, 0.1,
+            base_map="/levels/c1_loop_jp/art/textures/c1_roadwork_arrow_d.png",
+            emissive_map="/levels/c1_loop_jp/art/textures/c1_roadwork_arrow_e.png",
+            emissive_factor=[1.0, 0.85, 0.25],
+        ),
+        "c1_roadwork_sign": make_pbr_mat(
+            "c1_roadwork_sign", "METAL", [1, 1, 1, 1], 0.40, 0.1,
+            base_map="/levels/c1_loop_jp/art/textures/c1_roadwork_sign_d.png",
+            emissive_map="/levels/c1_loop_jp/art/textures/c1_roadwork_sign_d.png",
+            emissive_factor=[0.22, 0.18, 0.12],
+        ),
         "c1_viaduct_steel": make_pbr_mat(
             "c1_viaduct_steel", "METAL", [0.36, 0.42, 0.48, 1], 0.52, 0.45,
         ),
@@ -1257,7 +1536,7 @@ def generate_level_files(
             normal_map="/levels/c1_loop_jp/art/textures/c1_bldg_glass_n.png",
             roughness_map="/levels/c1_loop_jp/art/textures/c1_bldg_glass_r.png",
             emissive_map="/levels/c1_loop_jp/art/textures/c1_bldg_window_e.png",
-            emissive_factor=[0.28, 0.25, 0.18],
+            emissive_factor=[0.42, 0.38, 0.28],
         ),
         "c1_bldg_concrete": make_pbr_mat(
             "c1_bldg_concrete", "CONCRETE", [1, 1, 1, 1], 1.0, 0.0,
@@ -1265,13 +1544,13 @@ def generate_level_files(
             normal_map="/levels/c1_loop_jp/art/textures/c1_bldg_concrete_n.png",
             roughness_map="/levels/c1_loop_jp/art/textures/c1_bldg_concrete_r.png",
             emissive_map="/levels/c1_loop_jp/art/textures/c1_bldg_window_e.png",
-            emissive_factor=[0.22, 0.20, 0.15],
+            emissive_factor=[0.34, 0.30, 0.22],
         ),
         "c1_bldg_mid": make_pbr_mat(
             "c1_bldg_mid", "CONCRETE", [1, 1, 1, 1], 0.86, 0.0,
             base_map="/levels/c1_loop_jp/art/textures/c1_bldg_mid_d.png",
             emissive_map="/levels/c1_loop_jp/art/textures/c1_bldg_window_e.png",
-            emissive_factor=[0.18, 0.16, 0.12],
+            emissive_factor=[0.28, 0.24, 0.18],
         ),
         "c1_bldg_base": make_pbr_mat(
             "c1_bldg_base", "CONCRETE", [0.22, 0.23, 0.25, 1], 0.78, 0.05,
@@ -1319,10 +1598,60 @@ def generate_level_files(
     }
     write_json(LEVEL_DIR / "groundModels" / "c1_guardrail.json", ground_models_json)
 
-    # 2) SpawnSpheres & info.json
+    # 1c) groundModels/c1_expansion_joint.json (橋梁伸縮継手の走行感・音用物理モデル)
+    expansion_joint_gm = {
+        "C1_EXPANSION_JOINT": {
+            "staticFrictionCoefficient": 0.88,
+            "slidingFrictionCoefficient": 0.62,
+            "hydrodynamicFriction": 0,
+            "stribeckVelocity": 3.5,
+            "strength": 1,
+            "roughnessCoefficient": 0.22,
+            "defaultDepth": 0,
+            "collisiontype": "RUMBLE_STRIP",
+            "skidMarks": False,
+        }
+    }
+    write_json(LEVEL_DIR / "groundModels" / "c1_expansion_joint.json", expansion_joint_gm)
+
+    # 2) SpawnSpheres & info.json (5大PA + 初台ICガレージ + C1既存6箇所)
     spawn_defs = data["spawn_points"]
     info_spawns: list[dict[str, Any]] = []
     spawn_objects: list[dict[str, Any]] = []
+
+    if pa_metas:
+        for pm in pa_metas:
+            sc = pm["frame"]
+            pos = pm["spawn_pos"]
+            # spawn.lua の 180度Z反転を相殺して PA/ガレージ前方 (+T) を向く
+            fwd = v_scale(sc["T"], -1.0)
+            right = v_scale(sc["R"], -1.0)
+            up = sc["U"]
+            rot_mat = [
+                round(right[0], 6), round(right[1], 6), round(right[2], 6),
+                round(fwd[0], 6), round(fwd[1], 6), round(fwd[2], 6),
+                round(up[0], 6), round(up[1], 6), round(up[2], 6),
+            ]
+            sp_name = pm["spawn_name"]
+            spawn_objects.append({
+                "name": sp_name,
+                "class": "SpawnSphere",
+                "persistentId": deterministic_uuid(f"spawn:{sp_name}"),
+                "__parent": "PlayerDropPoints",
+                "position": [round(pos[0], 4), round(pos[1], 4), round(pos[2], 4)],
+                "rotationMatrix": rot_mat,
+                "scale": [1, 1, 1],
+                "dataBlock": "SpawnSphereMarker",
+                "radius": 4.0,
+                "sphereWeight": 1,
+                "indoorWeight": 1,
+                "outdoorWeight": 1,
+            })
+            info_spawns.append({
+                "translationId": pm["display_name"],
+                "objectname": sp_name,
+                "preview": "c1_preview.png",
+            })
 
     for sp in spawn_defs:
         s_idx = cp_to_sample[sp["control_point"]]
@@ -1367,26 +1696,37 @@ def generate_level_files(
             "preview": "c1_preview.png",
         })
 
-    default_spawn = next((sp["name"] for sp in spawn_defs if sp.get("is_default")), spawn_defs[0]["name"])
+    default_spawn = (
+        next((pm["spawn_name"] for pm in pa_metas if pm.get("is_default")), pa_metas[0]["spawn_name"])
+        if pa_metas
+        else next((sp["name"] for sp in spawn_defs if sp.get("is_default")), spawn_defs[0]["name"])
+    )
     info_json = {
-        "title": "Tokyo Shutoko C1 Loop (JP Community WIP)",
+        "title": "Tokyo Shutoko Network (JP Community WIP)",
         "description": (
-            f"BeamNG日本語非公式コミュニティによる首都高速都心環状線(C1)マップMOD (MVPグレーボックス・総延長 約{stats['total_length_m']/1000.0:.2f}km)。"
-            "軽量設計・完全クリーンルーム開発・連続ソリッドColmesh-1による物理安定性・AIトラフィック(左側通行)・BeamMP対応。"
+            f"BeamNG日本語非公式コミュニティによる首都高速ネットワークマップMOD (2026年時点構想・総延長 約{total_network_km:.1f}km)。"
+            "C1・C2(大井〜葛西)・湾岸線・K1横羽/K3狩場・11号台場・K5大黒・4号新宿・1号羽田＆連絡道、5大PA＋初台ガレージ、夜景、エキスパンション、AI・BeamMP対応。"
         ),
         "authors": "Concept: taku / Lead: danbako / BeamNG JP Unofficial Community",
         "country": "Japan",
         "roads": "Highway",
         "biome": "Urban",
-        "size": [5500, 5500],
+        "size": [44000, 44000],
         "previews": ["c1_preview.png"],
+        "minimap": [
+            {
+                "file": "minimap/c1_minimap.png",
+                "size": [44000, 44000],
+                "offset": [-22000, 22000],
+            }
+        ],
         "defaultSpawnPointName": default_spawn,
         "spawnPoints": info_spawns,
         "roadRules": {
             "rightHandDrive": True,
             "turnOnRed": False,
         },
-        "features": "Tokyo Shutoko C1 Loop, Anti-Snag Colmesh-1, 8-Sector Modular Architecture, AI Traffic (LHT 2+2 Lanes), BeamMP Ready",
+        "features": "Tokyo Shutoko Full Network (2026 Era), 5 PA + Hatsudai Garage, Anti-Snag Colmesh-1, Expansion Joints, AI Traffic (LHT), BeamMP Ready",
     }
     write_json(LEVEL_DIR / "info.json", info_json)
 
@@ -1409,8 +1749,8 @@ def generate_level_files(
                 "desc": "Tokyo Shutoko C1 Loop - BeamNG JP Community",
                 "levelName": "c1_loop_jp",
                 "nearClip": 0.1,
-                "visibleDistance": 3500,
-                "visibleDistanceTeleport": 3500,
+                "visibleDistance": 4500,
+                "visibleDistanceTeleport": 4500,
                 "decalBias": 0.0015,
                 "fogColor": [0.55, 0.62, 0.72, 1],
                 "fogDensity": 0.00022,
@@ -1495,8 +1835,21 @@ def generate_level_files(
 
     write_ndjson(mg_dir / "PlayerDropPoints" / "items.level.json", spawn_objects)
 
+    pal_xy = latlon_to_local_xy(35.6852, 139.7528, float(data["origin"]["lat"]), float(data["origin"]["lon"]))
+    rw_map = roadwork_by_route or {}
+    tc_map = terminal_closures_by_route or {}
+    pylon_map = bridge_pylon_placements or {}
+
     sectors_group_items: list[dict[str, Any]] = []
-    total_scenery = {"streetlights": 0, "median_posts": 0, "gantries": 0, "piers": 0, "buildings": 0}
+    total_scenery = {
+        "streetlights": 0,
+        "median_posts": 0,
+        "gantries": 0,
+        "piers": 0,
+        "buildings": 0,
+        "roadworks": 0,
+        "lights": 0,
+    }
     for sec in sectors_meta:
         sgroup = sec["scene_group"]
         sid = sec["id"]
@@ -1507,32 +1860,208 @@ def generate_level_files(
             "__parent": "Sectors",
         })
         scenery_objs, sec_counts = scenery_builder.build_sector_scenery_objects(
-            sid, sgroup, samples, sector_indices[sid], cross_point, deterministic_uuid
+            sid, sgroup, samples, sector_indices[sid], cross_point, deterministic_uuid, cp_to_sample,
+            half_w=float(data["road_profile"]["total_width_m"]) * 0.5,
+            density_mode="urban",
+            roadwork_specs=rw_map.get("c1"),
+            avoid_pts_2d=all_road_pts_2d,
+            palace_center_xy=pal_xy,
         )
         for k in total_scenery:
             total_scenery[k] += sec_counts[k]
+        part_ids = (c1_sector_parts or {}).get(sid, [sid])
+        road_ts_list = [
+            {
+                "name": f"{part_id}_road",
+                "class": "TSStatic",
+                "persistentId": deterministic_uuid(f"ts:{part_id}_road"),
+                "__parent": sgroup,
+                "position": [0, 0, 0],
+                "rotationMatrix": [1, 0, 0, 0, 1, 0, 0, 0, 1],
+                "scale": [1, 1, 1],
+                "shapeName": f"/levels/c1_loop_jp/art/shapes/sectors/{part_id}.dae",
+                "collisionType": "Collision Mesh",
+                "decalType": "Collision Mesh",
+                "useAnisotropic": True,
+            }
+            for part_id in part_ids
+        ]
         write_ndjson(
             mg_dir / "Sectors" / sgroup / "items.level.json",
             [
-                {
-                    "name": f"{sid}_road",
-                    "class": "TSStatic",
-                    "persistentId": deterministic_uuid(f"ts:{sid}_road"),
-                    "__parent": sgroup,
-                    "position": [0, 0, 0],
-                    "rotationMatrix": [1, 0, 0, 0, 1, 0, 0, 0, 1],
-                    "scale": [1, 1, 1],
-                    "shapeName": f"/levels/c1_loop_jp/art/shapes/sectors/{sid}.dae",
-                    "collisionType": "Collision Mesh",
-                    "decalType": "Collision Mesh",
-                    "useAnisotropic": True,
-                },
+                *road_ts_list,
                 *scenery_objs,
             ],
         )
+
+    # 拡張路線セクター群のシーン登録
+    if extra_routes:
+        for rt in extra_routes:
+            rid = rt["id"]
+            hw = rt["width_m"] * 0.5
+            for chunk_idx, (sec_name, seg_idxs) in enumerate(rt["chunks"]):
+                sgroup = f"Sector_{sec_name}"
+                sectors_group_items.append({
+                    "name": sgroup,
+                    "class": "SimGroup",
+                    "persistentId": deterministic_uuid(f"group:{sgroup}"),
+                    "__parent": "Sectors",
+                })
+                scenery_seg_idxs = (
+                    seg_idxs + [len(rt["samples"]) - 1]
+                    if chunk_idx == len(rt["chunks"]) - 1
+                    else seg_idxs
+                )
+                scenery_objs, sec_counts = scenery_builder.build_sector_scenery_objects(
+                    sec_name, sgroup, rt["samples"], scenery_seg_idxs, cross_point, deterministic_uuid,
+                    half_w=hw,
+                    density_mode="highway",
+                    roadwork_specs=rw_map.get(rid),
+                    avoid_pts_2d=all_road_pts_2d,
+                    palace_center_xy=pal_xy,
+                    route_id=rid,
+                    bridge_pylon_placements=pylon_map,
+                    terminal_closures=tc_map.get(rid),
+                )
+                # roadwork_specs のインデックスが現在のチャンクに含まれるものだけに絞られる（for idx in seg_indices 内なので重複もしない）
+                for k in total_scenery:
+                    total_scenery[k] += sec_counts[k]
+                write_ndjson(
+                    mg_dir / "Sectors" / sgroup / "items.level.json",
+                    [
+                        {
+                            "name": f"{sec_name}_road",
+                            "class": "TSStatic",
+                            "persistentId": deterministic_uuid(f"ts:{sec_name}_road"),
+                            "__parent": sgroup,
+                            "position": [0, 0, 0],
+                            "rotationMatrix": [1, 0, 0, 0, 1, 0, 0, 0, 1],
+                            "scale": [1, 1, 1],
+                            "shapeName": f"/levels/c1_loop_jp/art/shapes/sectors/{sec_name}.dae",
+                            "collisionType": "Collision Mesh",
+                            "decalType": "Collision Mesh",
+                            "useAnisotropic": True,
+                        },
+                        *scenery_objs,
+                    ],
+                )
+
+    # JCT接続ランプ群のシーン登録
+    if ramps:
+        jgroup = "Sector_JCT_Ramps"
+        sectors_group_items.append({
+            "name": jgroup,
+            "class": "SimGroup",
+            "persistentId": deterministic_uuid(f"group:{jgroup}"),
+            "__parent": "Sectors",
+        })
+        ramp_objs: list[dict[str, Any]] = []
+        for rmp in ramps:
+            rid = rmp["id"]
+            ramp_objs.append({
+                "name": f"{rid}_road",
+                "class": "TSStatic",
+                "persistentId": deterministic_uuid(f"ts:{rid}_road"),
+                "__parent": jgroup,
+                "position": [0, 0, 0],
+                "rotationMatrix": [1, 0, 0, 0, 1, 0, 0, 0, 1],
+                "scale": [1, 1, 1],
+                "shapeName": f"/levels/c1_loop_jp/art/shapes/sectors/{rid}.dae",
+                "collisionType": "Collision Mesh",
+                "decalType": "Collision Mesh",
+                "useAnisotropic": True,
+            })
+        write_ndjson(mg_dir / "Sectors" / jgroup / "items.level.json", ramp_objs)
+
+    # PA・初台ガレージ群のシーン登録
+    if pa_metas:
+        pgroup = "Sector_PA_Garages"
+        sectors_group_items.append({
+            "name": pgroup,
+            "class": "SimGroup",
+            "persistentId": deterministic_uuid(f"group:{pgroup}"),
+            "__parent": "Sectors",
+        })
+        pa_objs: list[dict[str, Any]] = []
+        for pm in pa_metas:
+            pid = pm["id"]
+            sc = pm["frame"]
+            pa_objs.append({
+                "name": f"{pid}_pad",
+                "class": "TSStatic",
+                "persistentId": deterministic_uuid(f"ts:{pid}_pad"),
+                "__parent": pgroup,
+                "position": [0, 0, 0],
+                "rotationMatrix": [1, 0, 0, 0, 1, 0, 0, 0, 1],
+                "scale": [1, 1, 1],
+                "shapeName": f"/levels/c1_loop_jp/art/shapes/sectors/{pid}.dae",
+                "collisionType": "Collision Mesh",
+                "decalType": "Collision Mesh",
+                "useAnisotropic": True,
+            })
+            # 建物プロップを配置（PA棟 または 初台ガレージ棟）
+            bp = pm["bldg_pos"]
+            sgn = float(pm["side"])
+            # 建物の +Y 正面を本線側（内側）へ向ける
+            r_b = v_scale(sc["T"], -sgn)
+            t_b = v_scale(sc["R"], -sgn)
+            u_b = sc["U"]
+            b_rot = [
+                round(r_b[0], 6), round(r_b[1], 6), round(r_b[2], 6),
+                round(t_b[0], 6), round(t_b[1], 6), round(t_b[2], 6),
+                round(u_b[0], 6), round(u_b[1], 6), round(u_b[2], 6),
+            ]
+            b_shape = "c1_garage_building.dae" if pm["kind"] == "garage" else "c1_pa_building.dae"
+            pa_objs.append({
+                "name": f"{pid}_bldg",
+                "class": "TSStatic",
+                "persistentId": deterministic_uuid(f"prop:pabldg:{pid}"),
+                "__parent": pgroup,
+                "position": [round(bp[0], 4), round(bp[1], 4), round(bp[2], 4)],
+                "rotationMatrix": b_rot,
+                "scale": [1, 1, 1],
+                "shapeName": f"/levels/c1_loop_jp/art/shapes/props/{b_shape}",
+                "collisionType": "None",
+                "decalType": "None",
+            })
+            for li, lpos in enumerate(pm["light_positions"]):
+                pa_objs.append({
+                    "name": f"{pid}_light_{li}",
+                    "class": "PointLight",
+                    "persistentId": deterministic_uuid(f"light:pa:{pid}:{li}"),
+                    "__parent": pgroup,
+                    "position": [round(lpos[0], 4), round(lpos[1], 4), round(lpos[2], 4)],
+                    "rotationMatrix": [1, 0, 0, 0, 1, 0, 0, 0, 1],
+                    "color": [1.0, 0.94, 0.84, 1.0],
+                    "brightness": 1.65,
+                    "radius": 45.0,
+                    "castShadows": False,
+                    "isEnabled": True,
+                    "priority": 2,
+                })
+                total_scenery["lights"] += 1
+            for gi, gpos in enumerate(pm.get("gate_positions", [])):
+                pa_objs.append({
+                    "name": f"{pid}_gate_light_{gi}",
+                    "class": "PointLight",
+                    "persistentId": deterministic_uuid(f"light:pagate:{pid}:{gi}"),
+                    "__parent": pgroup,
+                    "position": [round(gpos[0], 4), round(gpos[1], 4), round(gpos[2] + 4.5, 4)],
+                    "rotationMatrix": [1, 0, 0, 0, 1, 0, 0, 0, 1],
+                    "color": [0.85, 0.96, 1.0, 1.0],
+                    "brightness": 1.25,
+                    "radius": 26.0,
+                    "castShadows": False,
+                    "isEnabled": True,
+                    "priority": 2,
+                })
+                total_scenery["lights"] += 1
+        write_ndjson(mg_dir / "Sectors" / pgroup / "items.level.json", pa_objs)
+
     write_ndjson(mg_dir / "Sectors" / "items.level.json", sectors_group_items)
     print(
         f"[C1 Generator] 街並み・景観配置: 街灯={total_scenery['streetlights']}, "
+        f"照明PointLight={total_scenery['lights']}, 工事通行止め={total_scenery['roadworks']}, "
         f"中央支柱防眩板={total_scenery['median_posts']}, 門型標識={total_scenery['gantries']}, "
         f"橋脚={total_scenery['piers']}, 沿道ビル={total_scenery['buildings']}, "
         f"環境オブジェクト={len(env_scenery)}"
@@ -1588,9 +2117,7 @@ def generate_level_files(
             sec_inner_names.append(wp_name)
         inner_names_by_sec.append(sec_inner_names)
 
-    write_ndjson(mg_dir / "AIWaypoints" / "items.level.json", ai_waypoints)
-
-    # map.json: rules.rightHandDrive=true 下での 2車線一方通行 (lanesLeft=2, lanesRight=0 -> "++")
+    # map.json: C1 閉ループセグメント (rules.rightHandDrive=true 下で lanesLeft=2, lanesRight=0)
     segments: dict[str, Any] = {}
     n_sec = len(sectors_meta)
     for i in range(n_sec):
@@ -1606,7 +2133,6 @@ def generate_level_files(
             "flipDirection": False,
             "autoJunction": False,
         }
-
         inner_nodes = inner_names_by_sec[i] + [inner_names_by_sec[(i - 1) % n_sec][0]]
         segments[f"c1_inner_s{i + 1:02d}"] = {
             "nodes": inner_nodes,
@@ -1620,52 +2146,459 @@ def generate_level_files(
             "autoJunction": False,
         }
 
+    route_dir_wps: dict[str, tuple[list[tuple[str, list[float]]], list[tuple[str, list[float]]]]] = {}
+    c1_outer_wps: list[tuple[str, list[float]]] = []
+    c1_inner_wps: list[tuple[str, list[float]]] = []
+    for w in ai_waypoints:
+        wn = w["name"]
+        if wn.startswith("wp_outer_"):
+            c1_outer_wps.append((wn, w["position"]))
+        elif wn.startswith("wp_inner_"):
+            c1_inner_wps.append((wn, w["position"]))
+    route_dir_wps["c1"] = (c1_outer_wps, c1_inner_wps)
+
+    # 4b) 拡張路線・JCTランプの AI Waypoints & map.json セグメント追加
+    if extra_routes:
+        for rt in extra_routes:
+            rid = rt["id"]
+            rsamps = rt["samples"]
+            lanes_n = int(rt.get("lanes_per_dir", 2))
+            lane_u = float(rt["width_m"]) * 0.24
+            wp_idxs = [i for i in range(0, len(rsamps), 3)]
+            if wp_idxs[-1] != len(rsamps) - 1:
+                wp_idxs.append(len(rsamps) - 1)
+            fwd_names: list[str] = []
+            rev_names: list[str] = []
+            fwd_pts: list[tuple[str, list[float]]] = []
+            rev_pts: list[tuple[str, list[float]]] = []
+            for k in wp_idxs:
+                sp = rsamps[k]
+                fn = f"wp_{rid}_fwd_{k:04d}"
+                fpos = cross_point(sp, -lane_u, 0.0)
+                fpos_r = [round(fpos[0], 4), round(fpos[1], 4), round(fpos[2], 4)]
+                ai_waypoints.append({
+                    "name": fn, "class": "BeamNGWaypoint",
+                    "persistentId": deterministic_uuid(f"wp:{fn}"), "__parent": "AIWaypoints",
+                    "position": fpos_r,
+                    "scale": [4.2, 4.2, 4.2], "excludeFromMap": False,
+                })
+                fwd_names.append(fn)
+                fwd_pts.append((fn, fpos_r))
+            for k in reversed(wp_idxs):
+                sp = rsamps[k]
+                rn = f"wp_{rid}_rev_{k:04d}"
+                rpos = cross_point(sp, lane_u, 0.0)
+                rpos_r = [round(rpos[0], 4), round(rpos[1], 4), round(rpos[2], 4)]
+                ai_waypoints.append({
+                    "name": rn, "class": "BeamNGWaypoint",
+                    "persistentId": deterministic_uuid(f"wp:{rn}"), "__parent": "AIWaypoints",
+                    "position": rpos_r,
+                    "scale": [4.2, 4.2, 4.2], "excludeFromMap": False,
+                })
+                rev_names.append(rn)
+                rev_pts.append((rn, rpos_r))
+            route_dir_wps[rid] = (fwd_pts, rev_pts)
+            segments[f"shutoko_{rid}_fwd"] = {
+                "nodes": fwd_names, "drivability": 1, "oneWay": True, "autoLanes": False,
+                "lanesLeft": lanes_n, "lanesRight": 0, "speedLimit": 22.22,
+                "flipDirection": False, "autoJunction": False,
+            }
+            segments[f"shutoko_{rid}_rev"] = {
+                "nodes": rev_names, "drivability": 1, "oneWay": True, "autoLanes": False,
+                "lanesLeft": lanes_n, "lanesRight": 0, "speedLimit": 22.22,
+                "flipDirection": False, "autoJunction": False,
+            }
+
+    if ramps:
+        # ランプ両端を接続先2路線それぞれの両方向車線 (outer/inner, fwd/rev) へ確実に連結
+        all_mainline_wps = [(w["name"], w["position"]) for w in ai_waypoints]
+
+        def nearest_wp_in(candidates: list[tuple[str, list[float]]], pt: tuple[float, float, float]) -> str:
+            pool = candidates if candidates else all_mainline_wps
+            best_n = pool[0][0]
+            best_d2 = float("inf")
+            for wn, wp in pool:
+                dx = wp[0] - pt[0]
+                dy = wp[1] - pt[1]
+                dz = wp[2] - pt[2]
+                d2 = dx * dx + dy * dy + dz * dz
+                if d2 < best_d2:
+                    best_d2 = d2
+                    best_n = wn
+            return best_n
+
+        for rmp in ramps:
+            rmp_id = rmp["id"]
+            rsamps = rmp["samples"]
+            jdef = rmp.get("jct_def", {})
+            route_a = jdef.get("route_a", "")
+            route_b = jdef.get("route_b", "")
+            chain_a1, chain_a2 = route_dir_wps.get(route_a, ([], []))
+            chain_b1, chain_b2 = route_dir_wps.get(route_b, ([], []))
+
+            if rmp.get("has_median"):
+                # end_to_end 直結 (jct_daishi_yokohane): 中央分離帯を跨がず fwd/rev 独立2車線で連結
+                lane_u = float(rmp.get("width_m", 21.0)) * 0.24
+                r_idxs = [i for i in range(2, len(rsamps) - 1, 2)]
+                if not r_idxs and len(rsamps) > 2:
+                    r_idxs = [len(rsamps) // 2]
+                fwd_r_names: list[str] = []
+                rev_r_names: list[str] = []
+                for k in r_idxs:
+                    sp = rsamps[k]
+                    fn = f"wp_{rmp_id}_fwd_{k:04d}"
+                    fpos = cross_point(sp, -lane_u, 0.0)
+                    ai_waypoints.append({
+                        "name": fn, "class": "BeamNGWaypoint",
+                        "persistentId": deterministic_uuid(f"wp:{fn}"), "__parent": "AIWaypoints",
+                        "position": [round(fpos[0], 4), round(fpos[1], 4), round(fpos[2], 4)],
+                        "scale": [4.2, 4.2, 4.2], "excludeFromMap": False,
+                    })
+                    fwd_r_names.append(fn)
+                for k in reversed(r_idxs):
+                    sp = rsamps[k]
+                    rn = f"wp_{rmp_id}_rev_{k:04d}"
+                    rpos = cross_point(sp, lane_u, 0.0)
+                    ai_waypoints.append({
+                        "name": rn, "class": "BeamNGWaypoint",
+                        "persistentId": deterministic_uuid(f"wp:{rn}"), "__parent": "AIWaypoints",
+                        "position": [round(rpos[0], 4), round(rpos[1], 4), round(rpos[2], 4)],
+                        "scale": [4.2, 4.2, 4.2], "excludeFromMap": False,
+                    })
+                    rev_r_names.append(rn)
+                p_start_fwd = cross_point(rsamps[0], -lane_u, 0.0)
+                p_end_fwd = cross_point(rsamps[-1], -lane_u, 0.0)
+                p_start_rev = cross_point(rsamps[0], lane_u, 0.0)
+                p_end_rev = cross_point(rsamps[-1], lane_u, 0.0)
+                n_a_fwd = nearest_wp_in(chain_a1, p_start_fwd)
+                n_b_fwd = nearest_wp_in(chain_b1, p_end_fwd)
+                n_b_rev = nearest_wp_in(chain_b2, p_end_rev)
+                n_a_rev = nearest_wp_in(chain_a2, p_start_rev)
+                segments[f"shutoko_ramp_{rmp_id}_fwd"] = {
+                    "nodes": [n_a_fwd, *fwd_r_names, n_b_fwd],
+                    "drivability": 1, "oneWay": True, "autoLanes": False,
+                    "lanesLeft": 2, "lanesRight": 0, "speedLimit": 22.22,
+                    "flipDirection": False, "autoJunction": False,
+                }
+                segments[f"shutoko_ramp_{rmp_id}_rev"] = {
+                    "nodes": [n_b_rev, *rev_r_names, n_a_rev],
+                    "drivability": 1, "oneWay": True, "autoLanes": False,
+                    "lanesLeft": 2, "lanesRight": 0, "speedLimit": 22.22,
+                    "flipDirection": False, "autoJunction": False,
+                }
+                continue
+
+            r_idxs = [i for i in range(0, len(rsamps), 2)]
+            if r_idxs[-1] != len(rsamps) - 1:
+                r_idxs.append(len(rsamps) - 1)
+            r_names: list[str] = []
+            for k in r_idxs:
+                sp = rsamps[k]
+                wn = f"wp_{rmp_id}_{k:04d}"
+                wpos = cross_point(sp, 0.0, 0.0)
+                ai_waypoints.append({
+                    "name": wn, "class": "BeamNGWaypoint",
+                    "persistentId": deterministic_uuid(f"wp:{wn}"), "__parent": "AIWaypoints",
+                    "position": [round(wpos[0], 4), round(wpos[1], 4), round(wpos[2], 4)],
+                    "scale": [4.5, 4.5, 4.5], "excludeFromMap": False,
+                })
+                r_names.append(wn)
+            r_start = r_names[0]
+            r_end = r_names[-1]
+            p_start = cross_point(rsamps[0], 0.0, 0.0)
+            p_end = cross_point(rsamps[-1], 0.0, 0.0)
+            n_a1 = nearest_wp_in(chain_a1, p_start)
+            n_a2 = nearest_wp_in(chain_a2, p_start)
+            n_b1 = nearest_wp_in(chain_b1, p_end)
+            n_b2 = nearest_wp_in(chain_b2, p_end)
+            segments[f"shutoko_ramp_{rmp_id}"] = {
+                "nodes": r_names, "drivability": 1, "oneWay": False, "autoLanes": False,
+                "lanesLeft": 1, "lanesRight": 0, "speedLimit": 16.67,
+                "flipDirection": False, "autoJunction": False,
+            }
+            for link_key, link_nodes in (
+                ("a1", [n_a1, r_start]),
+                ("a2", [n_a2, r_start]),
+                ("b1", [r_end, n_b1]),
+                ("b2", [r_end, n_b2]),
+            ):
+                segments[f"shutoko_ramp_{rmp_id}_{link_key}"] = {
+                    "nodes": link_nodes, "drivability": 1, "oneWay": False, "autoLanes": False,
+                    "lanesLeft": 1, "lanesRight": 0, "speedLimit": 16.67,
+                    "flipDirection": False, "autoJunction": False,
+                }
+
+    write_ndjson(mg_dir / "AIWaypoints" / "items.level.json", ai_waypoints)
     write_json(LEVEL_DIR / "map.json", {"segments": segments})
     print(f"[C1 Generator] AIトラフィック生成: {len(ai_waypoints)} Waypoints, {len(segments)} map.json セグメント")
 
 
 def main() -> int:
     data = json.loads(DATA_PATH.read_text(encoding="utf-8"))
-    samples, cp_to_sample, stats = build_resampled_loop(data)
+    net_data = json.loads(NETWORK_PATH.read_text(encoding="utf-8"))
 
+    # 原点一致保証（c1 と shutoko_network を共通原点に揃える）
+    origin_lat = float(net_data["origin"]["lat"])
+    origin_lon = float(net_data["origin"]["lon"])
+    elev_offset = float(net_data["origin"].get("elevation_offset_m", 0.0))
+    data["origin"] = net_data["origin"]
+
+    samples, cp_to_sample, stats = build_resampled_loop(data)
     total_len = stats["total_length_m"]
     min_r = stats["min_curvature_radius_m"]
     max_g = stats["max_grade_ratio"]
 
-    print(f"[C1 Generator] 総延長: {total_len:.1f} m ({total_len / 1000.0:.3f} km)")
-    print(f"[C1 Generator] サンプル数: {int(stats['sample_count'])} (実ピッチ {stats['actual_spacing_m']:.3f} m)")
-    print(f"[C1 Generator] 最小水平曲率半径: {min_r:.2f} m (基準 >= {MIN_CURVATURE_RADIUS_M:.1f} m)")
-    print(f"[C1 Generator] 最大縦断勾配: {max_g * 100:.2f} % (基準 <= {MAX_GRADE_RATIO * 100:.1f} %)")
-
-    assert MIN_TOTAL_LENGTH_M <= total_len <= MAX_TOTAL_LENGTH_M, f"総延長が範囲外です: {total_len:.1f}m"
+    print(f"[Shutoko Generator] C1 総延長: {total_len:.1f} m ({total_len / 1000.0:.3f} km), 最小R={min_r:.1f}m, 最大勾配={max_g*100:.2f}%")
+    assert MIN_TOTAL_LENGTH_M <= total_len <= MAX_TOTAL_LENGTH_M, f"C1総延長が範囲外です: {total_len:.1f}m"
     assert min_r >= MIN_CURVATURE_RADIUS_M, f"最小曲率半径が小さすぎます: {min_r:.2f}m"
     assert max_g <= MAX_GRADE_RATIO, f"最大勾配が急すぎます: {max_g * 100:.2f}%"
 
-    # セクターごとにサンプルインデックスをまとめる
+    # 拡張9路線のサンプル生成
+    route_lookup: dict[str, dict[str, Any]] = {
+        "c1": {
+            "id": "c1",
+            "samples": samples,
+            "cp_map": cp_to_sample,
+            "width_m": float(data["road_profile"]["total_width_m"]),
+        }
+    }
+    extra_routes: list[dict[str, Any]] = []
+    network_total_m = total_len
+
+    for rt_def in net_data["routes"]:
+        rid = rt_def["id"]
+        rsamps, r_cp, r_stats = network_builder.build_open_route_samples(
+            rt_def, origin_lat, origin_lon, elev_offset, latlon_to_local_xy, centripetal_catmull_rom
+        )
+        rlen = r_stats["total_length_m"]
+        network_total_m += rlen
+        print(
+            f"  + 路線 {rid:24s}: {rlen/1000.0:5.2f} km ({len(rsamps):4d} pts), "
+            f"minR={r_stats['min_curvature_radius_m']:6.1f}m, maxG={r_stats['max_grade_ratio']*100:4.2f}%"
+        )
+        # 約130セグメントごとにチャンク分割して Colmesh-1 <= 8,000 tris を確実に維持
+        n_segs_total = len(rsamps) - 1
+        chunk_size = 130
+        chunks: list[tuple[str, list[int]]] = []
+        chunk_num = 1
+        for start_i in range(0, n_segs_total, chunk_size):
+            end_i = min(n_segs_total, start_i + chunk_size)
+            chunks.append((f"{rid}_s{chunk_num:02d}", list(range(start_i, end_i))))
+            chunk_num += 1
+        rt_entry = {
+            "id": rid,
+            "display_name": rt_def["display_name"],
+            "width_m": float(rt_def["width_m"]),
+            "lanes_per_dir": int(rt_def.get("lanes_per_dir", 2)),
+            "color_rgb": rt_def.get("color_rgb", [180, 220, 255]),
+            "samples": rsamps,
+            "cp_map": r_cp,
+            "chunks": chunks,
+        }
+        route_lookup[rid] = rt_entry
+        extra_routes.append(rt_entry)
+
+    # JCT 立体接続ランプ生成＋本線壁開口付与
+    ramps: list[dict[str, Any]] = []
+    connected_ends_by_route: dict[str, set[str]] = {}
+    for jdef in net_data["jct_connections"]:
+        ra = route_lookup[jdef["route_a"]]
+        rb = route_lookup[jdef["route_b"]]
+        ia = ra["cp_map"][jdef["cp_a"]]
+        ib = rb["cp_map"][jdef["cp_b"]]
+        closed_a = (jdef["route_a"] == "c1")
+        closed_b = (jdef["route_b"] == "c1")
+
+        for r_id, rt_obj, base_idx, off_m, is_closed in (
+            (jdef["route_a"], ra, ia, float(jdef.get("offset_a_m", 0.0)), closed_a),
+            (jdef["route_b"], rb, ib, float(jdef.get("offset_b_m", 0.0)), closed_b),
+        ):
+            if is_closed:
+                continue
+            rs = rt_obj["samples"]
+            eff_idx = base_idx
+            if abs(off_m) >= 1e-6 and len(rs) >= 2:
+                step_m = max(1.0, (rs[-1]["s_m"] - rs[0]["s_m"]) / max(1, len(rs) - 1))
+                eff_idx = min(max(0, base_idx + int(round(off_m / step_m))), len(rs) - 1)
+            if eff_idx == 0:
+                connected_ends_by_route.setdefault(r_id, set()).add("start")
+            if eff_idx == len(rs) - 1:
+                connected_ends_by_route.setdefault(r_id, set()).add("end")
+
+        rsamps, rstats = network_builder.build_jct_ramp_samples(
+            jdef,
+            ra["samples"], ia, ra["width_m"] * 0.5,
+            rb["samples"], ib, rb["width_m"] * 0.5,
+            cross_point, ramp_width_m=12.0,
+            closed_a=closed_a,
+            closed_b=closed_b,
+        )
+        has_med = bool(rstats.get("has_median", 0.0))
+        ramp_w = ra["width_m"] if has_med else 12.0
+        network_total_m += rstats["total_length_m"]
+        ramps.append({
+            "id": jdef["id"],
+            "name": jdef["name"],
+            "width_m": ramp_w,
+            "samples": rsamps,
+            "has_median": has_med,
+            "jct_def": jdef,
+        })
+        print(f"  * JCTランプ {jdef['id']:22s}: {rstats['total_length_m']:6.1f}m, maxG={rstats['max_grade_ratio']*100:4.2f}%")
+
+    # 未接続の開区間路線終端を水密終端壁＋全幅工事封鎖としてマーク
+    terminal_closures_by_route: dict[str, list[tuple[int, str]]] = {}
+    for rt in extra_routes:
+        rid = rt["id"]
+        rs = rt["samples"]
+        conn_ends = connected_ends_by_route.get(rid, set())
+        network_builder.mark_unconnected_endpoints(rs, conn_ends)
+        t_closures: list[tuple[int, str]] = []
+        if "start" not in conn_ends:
+            t_closures.append((0, "start"))
+        if "end" not in conn_ends:
+            t_closures.append((len(rs) - 1, "end"))
+        if t_closures:
+            terminal_closures_by_route[rid] = t_closures
+
+    # 長大橋 (鶴見つばさ橋・横浜ベイブリッジ・レインボーブリッジ) 主塔2本＋斜めケーブル仕様構築
+    bridge_specs: list[dict[str, Any]] = []
+    bridge_pylon_placements: dict[tuple[str, int], str] = {}
+    bridge_defs = (
+        ("tsurumi_tsubasa", "a_frame_center", "b_wangan", "b_tsurumi_tsubasa", 16, ("c1_pylon_tsubasa_1", "c1_pylon_tsubasa_2")),
+        ("bay_bridge", "h_frame_double", "b_wangan", "b_bay_bridge", 14, ("c1_pylon_bay_1", "c1_pylon_bay_2")),
+        ("rainbow", "h_frame_suspension", "r11_daiba", "r11_rainbow", 12, ("c1_pylon_rainbow_1", "c1_pylon_rainbow_2")),
+    )
+    for b_id, b_style, b_route_id, b_cp, delta_idx, (p1_name, p2_name) in bridge_defs:
+        rt_b = route_lookup[b_route_id]
+        b_samples = rt_b["samples"]
+        cp_idx = rt_b["cp_map"][b_cp]
+        idx1 = max(0, min(len(b_samples) - 1, cp_idx - delta_idx))
+        idx2 = max(0, min(len(b_samples) - 1, cp_idx + delta_idx))
+        assert idx1 < cp_idx < idx2, f"Bridge {b_id} pylon indices out of range: {idx1}, {cp_idx}, {idx2}"
+        bridge_specs.append({
+            "id": b_id,
+            "style": b_style,
+            "samples": b_samples,
+            "half_w": rt_b["width_m"] * 0.5,
+            "pylons": [
+                {"prop_name": p1_name, "sample_idx": idx1},
+                {"prop_name": p2_name, "sample_idx": idx2},
+            ],
+        })
+        bridge_pylon_placements[(b_route_id, idx1)] = p1_name
+        bridge_pylon_placements[(b_route_id, idx2)] = p2_name
+
+    # 古い自動生成セクターDAE・JSONをクリーンアップ
+    sectors_dae_dir = LEVEL_DIR / "art" / "shapes" / "sectors"
+    if sectors_dae_dir.exists():
+        shutil.rmtree(sectors_dae_dir)
+    sectors_scene_dir = LEVEL_DIR / "main" / "MissionGroup" / "Sectors"
+    if sectors_scene_dir.exists():
+        shutil.rmtree(sectors_scene_dir)
+
+    # PA・初台ガレージ生成＋本線壁開口
+    pa_metas: list[dict[str, Any]] = []
+    for pdef in net_data["pa_and_garages"]:
+        rt = route_lookup[pdef["route"]]
+        cidx = rt["cp_map"][pdef["cp"]]
+        p_vis, p_lod, p_col, p_meta = network_builder.build_pa_garage_meshes(
+            pdef, rt["samples"], cidx, rt["width_m"] * 0.5,
+            mesh_builder_cls=MeshBuilder,
+            add_extruded_box_segment=add_extruded_box_segment,
+            cross_point=cross_point,
+        )
+        write_collada_dae(sectors_dae_dir / f"{pdef['id']}.dae", pdef["id"], p_vis, p_lod, p_col)
+        p_meta.update({
+            "id": pdef["id"],
+            "spawn_name": pdef["spawn_name"],
+            "display_name": pdef["display_name"],
+            "kind": pdef["kind"],
+            "is_default": bool(pdef.get("is_default", False)),
+        })
+        pa_metas.append(p_meta)
+        print(f"  + PA/ガレージ {pdef['id']:18s}: vis={p_vis.total_triangles():4d}, col={p_col.total_triangles():4d}")
+
+    # C1 8セクターのメッシュ出力（壁開口反映済み、Colmesh-1 <= 8,000 tris を維持）
     sector_indices: dict[str, list[int]] = {sec["id"]: [] for sec in data["sectors"]}
     for samp in samples:
         sector_indices[samp["sector_id"]].append(samp["idx"])
 
-    print("[C1 Generator] セクター別メッシュ生成:")
+    c1_sector_parts: dict[str, list[str]] = {}
+    print("[Shutoko Generator] セクター別メッシュ出力:")
     for sec in data["sectors"]:
         sid = sec["id"]
         idxs = sector_indices[sid]
-        assert idxs, f"セクター {sid} にサンプルがありません"
         vis, lod, col = build_sector_meshes(samples, idxs, data["road_profile"])
-        dae_path = LEVEL_DIR / "art" / "shapes" / "sectors" / f"{sid}.dae"
-        write_collada_dae(dae_path, sid, vis, lod, col)
-        print(
-            f"  - {sid:32s}: segs={len(idxs):3d}, "
-            f"vis={vis.total_triangles():5d} tris, "
-            f"lod={lod.total_triangles():4d} tris, "
-            f"col={col.total_triangles():4d} tris"
-        )
+        if col.total_triangles() <= 7800 or len(idxs) < 8:
+            write_collada_dae(sectors_dae_dir / f"{sid}.dae", sid, vis, lod, col)
+            c1_sector_parts[sid] = [sid]
+            print(f"  - {sid:32s}: vis={vis.total_triangles():5d}, col={col.total_triangles():4d}")
+        else:
+            mid = len(idxs) // 2
+            c1_sector_parts[sid] = []
+            for part_id, part_idxs in ((sid, idxs[:mid]), (f"{sid}_p2", idxs[mid:])):
+                p_vis, p_lod, p_col = build_sector_meshes(samples, part_idxs, data["road_profile"])
+                write_collada_dae(sectors_dae_dir / f"{part_id}.dae", part_id, p_vis, p_lod, p_col)
+                c1_sector_parts[sid].append(part_id)
+                print(f"  - {part_id:32s}: vis={p_vis.total_triangles():5d}, col={p_col.total_triangles():4d}")
 
-    scenery_builder.generate_prop_meshes(LEVEL_DIR, MeshBuilder)
-    generate_textures(samples, data["sectors"])
+    # 拡張路線セクターのメッシュ出力
+    for rt in extra_routes:
+        for sec_name, seg_idxs in rt["chunks"]:
+            vis, lod, col = network_builder.build_route_segment_meshes(
+                rt["samples"], seg_idxs, rt["width_m"], has_median=True, closed=False,
+                mesh_builder_cls=MeshBuilder,
+                add_extruded_box_segment=add_extruded_box_segment,
+                cross_point=cross_point,
+                lerp_sample=lerp_sample,
+            )
+            write_collada_dae(sectors_dae_dir / f"{sec_name}.dae", sec_name, vis, lod, col)
+            print(f"  - {sec_name:32s}: vis={vis.total_triangles():5d}, col={col.total_triangles():4d}")
+
+    # JCT接続ランプのメッシュ出力
+    for rmp in ramps:
+        rid = rmp["id"]
+        idxs = list(range(len(rmp["samples"]) - 1))
+        vis, lod, col = network_builder.build_route_segment_meshes(
+            rmp["samples"], idxs, rmp["width_m"], has_median=bool(rmp.get("has_median", False)), closed=False,
+            mesh_builder_cls=MeshBuilder,
+            add_extruded_box_segment=add_extruded_box_segment,
+            cross_point=cross_point,
+            lerp_sample=lerp_sample,
+        )
+        write_collada_dae(sectors_dae_dir / f"{rid}.dae", rid, vis, lod, col)
+
+    # 工事通行止めマップ & 全道路2D回避点リスト
+    roadwork_by_route: dict[str, list[tuple[int, str, int]]] = {}
+    for rw in net_data.get("roadwork_closures", []):
+        r_id = rw["route"]
+        rt_obj = route_lookup[r_id]
+        s_idx = rt_obj["cp_map"][rw["cp"]]
+        roadwork_by_route.setdefault(r_id, []).append((s_idx, rw["cp"], int(rw["side"])))
+
+    all_road_pts_2d: list[tuple[float, float]] = [(s["pos"][0], s["pos"][1]) for s in samples[::2]]
+    for rt in extra_routes:
+        all_road_pts_2d.extend((s["pos"][0], s["pos"][1]) for s in rt["samples"][::2])
+    for rmp in ramps:
+        all_road_pts_2d.extend((s["pos"][0], s["pos"][1]) for s in rmp["samples"])
+
+    scenery_builder.generate_prop_meshes(LEVEL_DIR, MeshBuilder, bridge_specs=bridge_specs)
+    generate_textures(samples, data["sectors"], extra_routes=extra_routes, ramps=ramps, pa_metas=pa_metas)
     scenery_builder.generate_scenery_textures(LEVEL_DIR, write_png_rgba)
-    generate_level_files(data, samples, cp_to_sample, stats, sector_indices)
-    print("[C1 Generator] 生成完了！")
+    generate_level_files(
+        data, samples, cp_to_sample, stats, sector_indices,
+        extra_routes=extra_routes,
+        ramps=ramps,
+        pa_metas=pa_metas,
+        roadwork_by_route=roadwork_by_route,
+        terminal_closures_by_route=terminal_closures_by_route,
+        bridge_pylon_placements=bridge_pylon_placements,
+        c1_sector_parts=c1_sector_parts,
+        all_road_pts_2d=all_road_pts_2d,
+        total_network_km=network_total_m / 1000.0,
+    )
+    print(f"[Shutoko Generator] 首都高フルネットワーク生成完了！ 総延長 約{network_total_m/1000.0:.2f} km")
     return 0
 
 
