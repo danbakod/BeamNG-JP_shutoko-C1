@@ -1374,7 +1374,7 @@ def generate_level_files(
             f"BeamNG日本語非公式コミュニティによる首都高速都心環状線(C1)マップMOD (MVPグレーボックス・総延長 約{stats['total_length_m']/1000.0:.2f}km)。"
             "軽量設計・完全クリーンルーム開発・連続ソリッドColmesh-1による物理安定性・AIトラフィック(左側通行)・BeamMP対応。"
         ),
-        "authors": "BeamNG Japanese Unofficial Community Contributors",
+        "authors": "Concept: taku / Lead: danbako / BeamNG JP Unofficial Community",
         "country": "Japan",
         "roads": "Highway",
         "biome": "Urban",

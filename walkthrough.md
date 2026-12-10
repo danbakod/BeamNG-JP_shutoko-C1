@@ -69,3 +69,17 @@
    - 全8セクターの `Colmesh-1` 使用マテリアルが `['c1_asphalt_road', 'c1_col_wall']` のみであることを確認。
 4. `python tools/build_mod_zip.py --deploy "D:\BeamNG.drive\current\mods"`
    - 古い `.cdae` キャッシュ 20 ファイルを削除し、`D:\BeamNG.drive\current\mods\beamng_jp_c1_loop.zip`（63 ファイル、`5.295 MB`）へデプロイ完了。
+
+
+---
+
+## 追記: 正式クレジット表記＆全体要件・ロードマップ仕様書の策定
+
+### 変更対象ファイルと作業内容
+1. [CREDITS.md](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/CREDITS.md) / [README.md](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/README.md) / [levels/c1_loop_jp/info.json](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/levels/c1_loop_jp/info.json) / [tools/generate_c1_greybox.py](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/tools/generate_c1_greybox.py)
+   - プロジェクト体制クレジット（**企画 / 原案**: `taku`、**設計 / 主導**: `danbako`、**協力**: `BeamNG日本語非公式`）を正式に明記。詳細表記はコミュニティ募集後に決定する方針を記載。
+2. [docs/ROADMAP_AND_SPEC.md](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/docs/ROADMAP_AND_SPEC.md)（新規作成）
+   - 原案者 `taku` 氏からの全要件（2026年時点設計、C1/C2/湾岸B/K3/K1/台場11/K5大黒/4号新宿/1号羽田＋羽田連絡道、大黒・芝浦・辰巳・平和島・大井PA＋初台ガレージのスポナー、200MB前後目標・軽量化・エキスパンション・夜景・AI・ナビUI・未収録分岐の工事通行止め演出、類似標識方針）をマスター仕様書として整理。
+   - 設計・主導向けの要確認論点（C2大井〜葛西の経由ルート、広域32km×18km化に伴うワールド原点の大井〜平和島付近再配置、羽田連絡道＆辰巳PAの扱い）およびフェーズ計画を明記。
+3. [status.md](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/status.md)
+   - 上記体制クレジットと次期フェーズ・要確認事項を反映。

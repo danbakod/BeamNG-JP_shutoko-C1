@@ -1,6 +1,13 @@
-# BeamNG.drive 首都高C1マップMOD（BeamNG日本語非公式コミュニティ版）
+# BeamNG.drive 首都高C1＆首都圏ネットワークマップMOD（BeamNG日本語非公式コミュニティ版）
 
-首都高速都心環状線（C1）を題材に、**軽量・クリーンな権利関係・車を食わない正確な物理判定**を最優先に設計された、BeamNG.drive 向けオープンソースのコミュニティ開発マップMODです。
+首都高速道路（C1都心環状線から湾岸線・横羽線・C2・新宿線・羽田線等へ段階拡張予定、2026年時点ベース）を題材に、**軽量・クリーンな権利関係・車を食わない正確な物理判定**を最優先に設計された、BeamNG.drive 向けオープンソースのコミュニティ開発マップMODです。
+現在のC1都心環状線は、広域首都高ネットワーク構想における先行MVP基盤として開発されています。
+
+### プロジェクト体制・クレジット
+- **企画 / 原案**: `taku`
+- **設計 / 主導**: `danbako`
+- **協力**: `BeamNG日本語非公式`
+> 収録路線・PA・スポナー・時代設定（2026年時点）などの全体構想およびフェーズ計画は [全体要件・ロードマップ仕様書 (docs/ROADMAP_AND_SPEC.md)](docs/ROADMAP_AND_SPEC.md) をご参照ください。
 
 ## プロジェクトの目的（なぜゼロから作るのか）
 Assetto Corsa の名作 MOD「Shutoko Revival Project (SRP)」のコンバート版等には、BeamNG.drive 環境において以下の課題がありました。
@@ -82,6 +89,7 @@ python tools/generate_c1_greybox.py
 セクター単位で担当を分担し、Pull Request を通じて少しずつ高精細化していく方針です。
 詳しくは以下のドキュメントをご参照ください：
 - [コントリビュートガイド (CONTRIBUTING.md)](CONTRIBUTING.md)
+- [全体要件・ロードマップ仕様書 (docs/ROADMAP_AND_SPEC.md)](docs/ROADMAP_AND_SPEC.md)
 - [物理判定・軽量化規約 (docs/PHYSICS_AND_OPTIMIZATION.md)](docs/PHYSICS_AND_OPTIMIZATION.md)
 - [権利関係・クリーンルーム規約 (docs/LICENSING_AND_RIGHTS.md)](docs/LICENSING_AND_RIGHTS.md)
 
