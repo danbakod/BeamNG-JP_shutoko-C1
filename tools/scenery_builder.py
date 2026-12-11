@@ -779,6 +779,46 @@ def generate_scenery_textures(
     height_to_normal_png(tex_dir / "c1_pa_parking_n.png", pknw, pknh, pkhmap, 1.8, write_png_rgba)
     write_gray_png(tex_dir / "c1_pa_parking_r.png", pknw, pknh, pkrmap, write_png_rgba)
 
+    # 16) JCT片方向2車線ランプ専用アスファルト (512x512): c1_ramp_asphalt_d.png
+    # 白実線外側縁 + 中央白破線 (黄色センターライン無し)
+    rw, rh = 512, 512
+    rbuf = bytearray(rw * rh * 4)
+    for y in range(rh):
+        dash_on = (y % 128) < 58
+        for x in range(rw):
+            u = x / rw
+            n1 = _hash_u32(x, y, 401) & 0xFF
+            n2 = _hash_u32(x >> 2, y >> 2, 409) & 0xFF
+            grain = (n1 % 13) - 6 + ((n2 % 7) - 3)
+            tire = (0.16 <= u <= 0.36) or (0.64 <= u <= 0.84)
+            darken = 7 if tire else 0
+            r = 45 + grain - darken
+            g = 47 + grain - darken
+            b = 51 + grain - darken
+            wear = (n1 % 100) < 95
+            outer_line = (0.042 <= u <= 0.072) or (0.928 <= u <= 0.958)
+            center_dash = dash_on and (0.486 <= u <= 0.514)
+            if wear and (outer_line or center_dash):
+                r, g, b = 232, 235, 232
+            idx = (y * rw + x) * 4
+            rbuf[idx : idx + 4] = bytes((_clamp8(r), _clamp8(g), _clamp8(b), 255))
+    write_png_rgba(tex_dir / "c1_ramp_asphalt_d.png", rw, rh, rbuf)
+
+    # 17) JCT分岐・合流ゴア部専用 無地アスファルト (256x256): c1_asphalt_plain_d.png (白線無し)
+    plw, plh = 256, 256
+    plbuf = bytearray(plw * plh * 4)
+    for y in range(plh):
+        for x in range(plw):
+            n1 = _hash_u32(x, y, 431) & 0xFF
+            n2 = _hash_u32(x >> 2, y >> 2, 439) & 0xFF
+            grain = (n1 % 13) - 6 + ((n2 % 7) - 3)
+            r = 44 + grain
+            g = 46 + grain
+            b = 50 + grain
+            idx = (y * plw + x) * 4
+            plbuf[idx : idx + 4] = bytes((_clamp8(r), _clamp8(g), _clamp8(b), 255))
+    write_png_rgba(tex_dir / "c1_asphalt_plain_d.png", plw, plh, plbuf)
+
 
 def _cross_point_local(sample: dict[str, Any], u_m: float, v_m: float) -> tuple[float, float, float]:
     p = sample["pos"]

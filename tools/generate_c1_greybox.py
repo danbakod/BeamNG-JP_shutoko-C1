@@ -1435,6 +1435,18 @@ def generate_level_files(
             normal_map="/levels/c1_loop_jp/art/textures/c1_asphalt_n.png",
             roughness_map="/levels/c1_loop_jp/art/textures/c1_asphalt_r.png",
         ),
+        "c1_ramp_asphalt": make_pbr_mat(
+            "c1_ramp_asphalt", "ASPHALT", [1, 1, 1, 1], 1.0, 0.0,
+            base_map="/levels/c1_loop_jp/art/textures/c1_ramp_asphalt_d.png",
+            normal_map="/levels/c1_loop_jp/art/textures/c1_pa_asphalt_n.png",
+            roughness_map="/levels/c1_loop_jp/art/textures/c1_pa_asphalt_r.png",
+        ),
+        "c1_asphalt_plain": make_pbr_mat(
+            "c1_asphalt_plain", "ASPHALT", [1, 1, 1, 1], 1.0, 0.0,
+            base_map="/levels/c1_loop_jp/art/textures/c1_asphalt_plain_d.png",
+            normal_map="/levels/c1_loop_jp/art/textures/c1_pa_asphalt_n.png",
+            roughness_map="/levels/c1_loop_jp/art/textures/c1_pa_asphalt_r.png",
+        ),
         "c1_pa_asphalt": make_pbr_mat(
             "c1_pa_asphalt", "ASPHALT", [1, 1, 1, 1], 1.0, 0.0,
             base_map="/levels/c1_loop_jp/art/textures/c1_pa_asphalt_d.png",
@@ -2210,14 +2222,13 @@ def generate_level_files(
             }
 
     if ramps:
-        # ランプ両端を接続先2路線それぞれの両方向車線 (outer/inner, fwd/rev) へ確実に連結
-        all_mainline_wps = [(w["name"], w["position"]) for w in ai_waypoints]
-
+        # ランプ両端を接続先路線・進行方向 (LEFT=fwd/outer, RIGHT=rev/inner) 専用チェーンへ厳密連結
         def nearest_wp_in(candidates: list[tuple[str, list[float]]], pt: tuple[float, float, float]) -> str:
-            pool = candidates if candidates else all_mainline_wps
-            best_n = pool[0][0]
+            if not candidates:
+                raise RuntimeError("AI車線候補リストが空のため、車線一致リンクを構築できません")
+            best_n = candidates[0][0]
             best_d2 = float("inf")
-            for wn, wp in pool:
+            for wn, wp in candidates:
                 dx = wp[0] - pt[0]
                 dy = wp[1] - pt[1]
                 dz = wp[2] - pt[2]
@@ -2230,14 +2241,14 @@ def generate_level_files(
         for rmp in ramps:
             rmp_id = rmp["id"]
             rsamps = rmp["samples"]
-            jdef = rmp.get("jct_def", {})
-            route_a = jdef.get("route_a", "")
-            route_b = jdef.get("route_b", "")
-            chain_a1, chain_a2 = route_dir_wps.get(route_a, ([], []))
-            chain_b1, chain_b2 = route_dir_wps.get(route_b, ([], []))
 
             if rmp.get("has_median"):
-                # end_to_end 直結 (jct_daishi_yokohane): 中央分離帯を跨がず fwd/rev 独立2車線で連結
+                # dual_axial (jct_daishi_yokohane): 中央分離帯を跨がず fwd(LEFT)/rev(RIGHT) 独立2車線で連結
+                jdef = rmp.get("jct_def", {})
+                route_a = jdef.get("route_a", "")
+                route_b = jdef.get("route_b", "")
+                chain_a1, chain_a2 = route_dir_wps.get(route_a, ([], []))
+                chain_b1, chain_b2 = route_dir_wps.get(route_b, ([], []))
                 lane_u = float(rmp.get("width_m", 21.0)) * 0.24
                 r_idxs = [i for i in range(2, len(rsamps) - 1, 2)]
                 if not r_idxs and len(rsamps) > 2:
@@ -2288,6 +2299,14 @@ def generate_level_files(
                 }
                 continue
 
+            # 片方向独立ランプ: src_route/src_lane → dst_route/dst_lane へ oneWay=True 単一接続
+            src_route = str(rmp["src_route"])
+            src_lane = str(rmp["src_lane"])
+            dst_route = str(rmp["dst_route"])
+            dst_lane = str(rmp["dst_lane"])
+            src_chain = route_dir_wps[src_route][0 if src_lane == "LEFT" else 1]
+            dst_chain = route_dir_wps[dst_route][0 if dst_lane == "LEFT" else 1]
+
             r_idxs = [i for i in range(0, len(rsamps), 2)]
             if r_idxs[-1] != len(rsamps) - 1:
                 r_idxs.append(len(rsamps) - 1)
@@ -2300,33 +2319,19 @@ def generate_level_files(
                     "name": wn, "class": "BeamNGWaypoint",
                     "persistentId": deterministic_uuid(f"wp:{wn}"), "__parent": "AIWaypoints",
                     "position": [round(wpos[0], 4), round(wpos[1], 4), round(wpos[2], 4)],
-                    "scale": [4.5, 4.5, 4.5], "excludeFromMap": False,
+                    "scale": [4.2, 4.2, 4.2], "excludeFromMap": False,
                 })
                 r_names.append(wn)
-            r_start = r_names[0]
-            r_end = r_names[-1]
             p_start = cross_point(rsamps[0], 0.0, 0.0)
             p_end = cross_point(rsamps[-1], 0.0, 0.0)
-            n_a1 = nearest_wp_in(chain_a1, p_start)
-            n_a2 = nearest_wp_in(chain_a2, p_start)
-            n_b1 = nearest_wp_in(chain_b1, p_end)
-            n_b2 = nearest_wp_in(chain_b2, p_end)
+            n_src = nearest_wp_in(src_chain, p_start)
+            n_dst = nearest_wp_in(dst_chain, p_end)
             segments[f"shutoko_ramp_{rmp_id}"] = {
-                "nodes": r_names, "drivability": 1, "oneWay": False, "autoLanes": False,
-                "lanesLeft": 1, "lanesRight": 0, "speedLimit": 16.67,
+                "nodes": [n_src, *r_names, n_dst],
+                "drivability": 1, "oneWay": True, "autoLanes": False,
+                "lanesLeft": 2, "lanesRight": 0, "speedLimit": 16.67,
                 "flipDirection": False, "autoJunction": False,
             }
-            for link_key, link_nodes in (
-                ("a1", [n_a1, r_start]),
-                ("a2", [n_a2, r_start]),
-                ("b1", [r_end, n_b1]),
-                ("b2", [r_end, n_b2]),
-            ):
-                segments[f"shutoko_ramp_{rmp_id}_{link_key}"] = {
-                    "nodes": link_nodes, "drivability": 1, "oneWay": False, "autoLanes": False,
-                    "lanesLeft": 1, "lanesRight": 0, "speedLimit": 16.67,
-                    "flipDirection": False, "autoJunction": False,
-                }
 
     write_ndjson(mg_dir / "AIWaypoints" / "items.level.json", ai_waypoints)
     write_json(LEVEL_DIR / "map.json", {"segments": segments})
@@ -2425,26 +2430,23 @@ def main() -> int:
             if eff_idx == len(rs) - 1:
                 connected_ends_by_route.setdefault(r_id, set()).add("end")
 
-        rsamps, rstats = network_builder.build_jct_ramp_samples(
+        conns = network_builder.build_jct_connectors(
             jdef,
             ra["samples"], ia, ra["width_m"] * 0.5,
             rb["samples"], ib, rb["width_m"] * 0.5,
-            cross_point, ramp_width_m=12.0,
+            cross_point, ramp_width_m=8.0,
             closed_a=closed_a,
             closed_b=closed_b,
         )
-        has_med = bool(rstats.get("has_median", 0.0))
-        ramp_w = ra["width_m"] if has_med else 12.0
-        network_total_m += rstats["total_length_m"]
-        ramps.append({
-            "id": jdef["id"],
-            "name": jdef["name"],
-            "width_m": ramp_w,
-            "samples": rsamps,
-            "has_median": has_med,
-            "jct_def": jdef,
-        })
-        print(f"  * JCTランプ {jdef['id']:22s}: {rstats['total_length_m']:6.1f}m, maxG={rstats['max_grade_ratio']*100:4.2f}%")
+        for c in conns:
+            st = c["stats"]
+            network_total_m += st["total_length_m"]
+            ramps.append(c)
+            print(
+                f"  * JCT {c['id']:26s} [{c['connector_type']:10s}] "
+                f"{c['src_route']}.{c['src_lane']}->{c['dst_route']}.{c['dst_lane']}: "
+                f"{st['total_length_m']:6.1f}m, minR={st['min_curvature_radius_m']:6.1f}m, maxG={st['max_grade_ratio']*100:4.2f}%"
+            )
 
     # 未接続の開区間路線終端を水密終端壁＋全幅工事封鎖としてマーク
     terminal_closures_by_route: dict[str, list[tuple[int, str]]] = {}

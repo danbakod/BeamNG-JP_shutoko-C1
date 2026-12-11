@@ -179,7 +179,7 @@
     {"id": "jct_showajima", "name": "昭和島JCT (1号羽田線〜東海分岐線)", "route_a": "r1_haneda", "cp_a": "r1_showajima", "side_a": -1, "route_b": "r_tokai_branch", "cp_b": "tokai_start", "side_b": -1},
     {"id": "jct_tokai", "name": "東海JCT (東海分岐線〜湾岸線B)", "route_a": "r_tokai_branch", "cp_a": "tokai_end", "side_a": -1, "route_b": "b_wangan", "cp_b": "b_tokai", "side_b": 1},
     {"id": "jct_daishi_yokohane", "name": "大師JCT直結 (1号羽田線〜K1横羽線)", "route_a": "r1_haneda", "cp_a": "r1_daishi", "side_a": -1, "route_b": "k1_k3_yokohane_kariba", "cp_b": "k1_daishi_start", "side_b": -1},
-    {"id": "jct_daishi_k6", "name": "大師JCT分岐 (1号羽田線〜K6川崎線)", "route_a": "r1_haneda", "cp_a": "r1_daishi", "side_a": -1, "offset_a_m": -90.0, "route_b": "k6_kawasaki", "cp_b": "k6_start", "side_b": -1},
+    {"id": "jct_daishi_k6", "name": "大師JCT分岐 (1号羽田線〜K6川崎線)", "route_a": "r1_haneda", "cp_a": "r1_daishi", "side_a": -1, "offset_a_m": -240.0, "route_b": "k6_kawasaki", "cp_b": "k6_start", "side_b": -1},
     {"id": "jct_ukishima", "name": "川崎浮島JCT (K6川崎線〜湾岸線B)", "route_a": "k6_kawasaki", "cp_a": "k6_end", "side_a": -1, "route_b": "b_wangan", "cp_b": "b_ukishima", "side_b": 1},
     {"id": "jct_namamugi", "name": "生麦JCT (K1横羽線〜K5大黒線)", "route_a": "k1_k3_yokohane_kariba", "cp_a": "k1_namamugi", "side_a": -1, "route_b": "k5_daikoku", "cp_b": "k5_start", "side_b": -1},
     {"id": "jct_daikoku", "name": "大黒JCT (K5大黒線〜湾岸線B)", "route_a": "k5_daikoku", "cp_a": "k5_end", "side_a": -1, "route_b": "b_wangan", "cp_b": "b_daikoku", "side_b": 1},

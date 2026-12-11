@@ -11,7 +11,7 @@
 - **技術スタック**:
   - **マップ / エンジン仕様**: BeamNG.drive ネイティブレベル構造（`info.json`, `map.json`, Materials v1.5 `main.materials.json`, NDJSON形式 `items.level.json`, Collada 1.4.1 `.dae` + `base00`/`start01`/`Colmesh-1`）
   - **景観・プロップ生成**: `tools/scenery_builder.py`（共有プロップ22種 + PBR Normal/Roughness/Emissive プロシージャルPNG + `collisionType: "None"` 自動配置）
-  - **AI / マルチプレイ**: 左側通行（`roadRules.rightHandDrive: true`）＋ `BeamNGWaypoint`（`6,461` 点、単一連結成分 `6,461 / 6,461`）& `map.json`（`106` セグメント、全線双方向C1到達）、BeamMPサーバー設定テンプレート（`beammp/ServerConfig.example.toml`）
+  - **AI / マルチプレイ**: 左側通行（`roadRules.rightHandDrive: true`）＋ `BeamNGWaypoint`（`7,104` 点、単一連結成分 `7,104 / 7,104`）& `map.json`（`64` セグメント、全線双方向C1到達）、BeamMPサーバー設定テンプレート（`beammp/ServerConfig.example.toml`）
   - **ビルド・検証ツール**: Python 3 標準ライブラリのみ（外部依存ゼロ）
   - **CI/CD**: GitHub Actions (`.github/workflows/ci.yml`)
   - **ライセンス**: デュアルライセンス（コード・ツール類: MIT / 3D・マップ・テクスチャアセット: CC BY-NC-SA 4.0）
@@ -20,7 +20,20 @@
 
 ## 2. 現状 (完了事項 / TODOリスト)
 
-### 完了事項（最新 2026-12-10: R1〜R4 JCT・長大橋・PA/ガレージ・AI連結・品質検証 抜本改修）
+### 完了事項（最新 2026-12-10: 全15 JCT 左車線(+T)/右車線(-T) 完全分離＆混在車線自動検知）
+- [x] **全15 JCT の片方向2本ランプ分離＋立体オーバーパス構造**（`data/shutoko_network.json`, `tools/network_builder.py`, `tools/generate_c1_greybox.py`）
+  - LHT基準（`LEFT`: `u < 0` / `+T` / `open_left`、`RIGHT`: `u > 0` / `-T` / `open_right`）を厳密化し、13箇所の `END_TO_SIDE` JCT＋`jct_nishishinjuku`（`SIDE_TO_SIDE`）を **28本の独立片方向 8.0m ランプ（`_out` / `_in`）＋ `jct_daishi_yokohane`（直結1本、`has_median=True`）＝計29コネクタ** へ分離。
+  - `END_TO_SIDE` 終端側は 28m Y字ノーズ分離、`M` 側方は同サイド平面ゴア＋反対サイド **3スパンC1連続立体オーバーパス（`+6.8m..+7.6m` 跨線橋）** を構築（全ランプ `minR >= 35.2m`, `maxG <= 5.13%`）。
+  - `jct_nishishinjuku` は `_out` (`r4.RIGHT -> c2.RIGHT`, C2東側経由 `minR=35.2m, maxG=1.92%`) と `_in` (`c2.LEFT -> r4.LEFT`, R4高架下10m通過〜北側経由 `minR=43.3m, maxG=1.63%`) に分離し、初台IC〜C2〜C1 のAI有向閉路および両ランプ3D離隔を完全に確保。
+  - 街並み・高速本線への車道侵入およびペアランプ間の同一高度干渉（`<8.5m` & `|Δz|<5.2m`）をゼロ化。
+- [x] **片方向ランプ・ゴア専用テクスチャ追加**（`tools/scenery_builder.py`, `tools/generate_c1_greybox.py`, `tools/network_builder.py`）
+  - `c1_ramp_asphalt`（`c1_ramp_asphalt_d.png` 512x512: 黄色センターラインなし・両外側白実線＋中央白破線）と `c1_asphalt_plain`（`c1_asphalt_plain_d.png` 256x256: 無地アスファルト）を追加し、全28本の片方向ランプ Visual / LOD / `Colmesh-1` から `c1_asphalt_road` を完全排除。
+- [x] **混在車線自動検知6項目（`check_lane_separation_integrity`）＆ AI `map.json` 完全一致リンク**（`tools/validate_mod.py`, `tools/generate_c1_greybox.py`）
+  - AI `map.json` の全 `shutoko_ramp_*` セグメントを `oneWay=true, autoLanes=false, lanesLeft=2, lanesRight=0` に統一し、`LEFT` (`wp_outer_` / `wp_*_fwd_`) と `RIGHT` (`wp_inner_` / `wp_*_rev_`) を厳密に連結。
+  - `validate_mod.py` に6項目の車線分離・混在車線自動検知テストを追加し、**`PASS=10, WARN=0, FAIL=0`** を達成。
+  - **最新ビルド＆デプロイ実測**: `python tools/generate_c1_greybox.py`（総延長 約 `160.93 km`, 道路セクター `112`, Waypoints `7,104`, `map.json` セグメント `64`）→ `python tools/validate_mod.py`（`PASS=10, WARN=0, FAIL=0`）→ `python tools/build_mod_zip.py --deploy "D:\BeamNG.drive\current\mods"`（`261` ファイル、**`30.084 MB`**、`.cdae` キャッシュ `119` ファイル削除済み）。
+
+### 完了事項（過去 2026-12-10: R1〜R4 JCT・長大橋・PA/ガレージ・AI連結・品質検証 抜本改修）
 - [x] **R1: JCT空中ブツ切れ＆V字合流罠の根治**（`data/shutoko_network.json`, `tools/network_builder.py`）
   - `data/shutoko_network.json`: 反転していた10箇所の `side_a`/`side_b` フラグ修正、`b_wangan` の葛西東 (`b_kasai_east`)・本牧南 (`b_honmoku_south`) 延伸による `jct_kasai` / `jct_honmoku` の緩曲線 `end_to_side` 合流化、`jct_daishi_k6`・`jct_shibaura`・`jct_miyakezaka` のオフセット設定、`r4_hatsudai_garage` 追加による初台ガレージの端はみ出し解消、`roadwork_closures` 重複整理。
   - `tools/network_builder.py`: `build_open_route_samples` 構造伝播修正、`mark_open` 閉ループ誤判定廃止、45m接線一致ゴアフレア＋可変幅補間（`minR >= 36.9m`, 接続角 `0.00°`）、幾何クリアランス判定による本線＆ランプ双方の壁開口、`tunnel` 開口時の `Colmesh-1` 天井保持・T-junction解消、遷移断面・終端壁の完全水密化（奇数境界エッジ `0`、本線車道侵入 `0`）。

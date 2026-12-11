@@ -25,6 +25,58 @@
       {}
     ]
   },
+  "c1_ramp_asphalt": {
+    "name": "c1_ramp_asphalt",
+    "mapTo": "c1_ramp_asphalt",
+    "class": "Material",
+    "persistentId": "b4c33b9d-8069-5506-b4a0-e92974e1ae64",
+    "version": 1.5,
+    "groundType": "ASPHALT",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "roughnessFactor": 1.0,
+        "metallicFactor": 0.0,
+        "baseColorMap": "/levels/c1_loop_jp/art/textures/c1_ramp_asphalt_d.png",
+        "normalMap": "/levels/c1_loop_jp/art/textures/c1_pa_asphalt_n.png",
+        "roughnessMap": "/levels/c1_loop_jp/art/textures/c1_pa_asphalt_r.png"
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "c1_asphalt_plain": {
+    "name": "c1_asphalt_plain",
+    "mapTo": "c1_asphalt_plain",
+    "class": "Material",
+    "persistentId": "7d1de218-9359-5265-b823-84a55d32e6da",
+    "version": 1.5,
+    "groundType": "ASPHALT",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "roughnessFactor": 1.0,
+        "metallicFactor": 0.0,
+        "baseColorMap": "/levels/c1_loop_jp/art/textures/c1_asphalt_plain_d.png",
+        "normalMap": "/levels/c1_loop_jp/art/textures/c1_pa_asphalt_n.png",
+        "roughnessMap": "/levels/c1_loop_jp/art/textures/c1_pa_asphalt_r.png"
+      },
+      {},
+      {},
+      {}
+    ]
+  },
   "c1_pa_asphalt": {
     "name": "c1_pa_asphalt",
     "mapTo": "c1_pa_asphalt",

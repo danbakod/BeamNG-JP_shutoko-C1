@@ -928,8 +928,9 @@ def check_network_jct_integrity(
     if len(jct_defs) != 15:
         rep.err(f"JCT 定義数が 15 ではありません (現在={len(jct_defs)})")
 
-    ramps_info: list[dict[str, Any]] = []
-    axial_ramp_endpoints: list[tuple[tuple[float, float, float], tuple[float, float, float], str]] = []
+    connectors_info: list[dict[str, Any]] = []
+    # (pos, T, conn_id, route_id, lane, end_idx)
+    axial_ramp_endpoints: list[tuple[tuple[float, float, float], tuple[float, float, float], str, str, str, int]] = []
 
     for jdef in jct_defs:
         jid = str(jdef["id"])
@@ -944,7 +945,21 @@ def check_network_jct_integrity(
         is_axial_a = (not closed_a) and (eia in (0, len(ra["samples"]) - 1))
         is_axial_b = (not closed_b) and (eib in (0, len(rb["samples"]) - 1))
 
-        rsamps, rstats = nb.build_jct_ramp_samples(
+        # 1) side_a / side_b 向き検証 (途中側方接続)
+        sa0 = ra["samples"][eia]
+        sb0 = rb["samples"][eib]
+        if not is_axial_a:
+            to_b = nb._v_norm(nb._v_sub(sb0["pos"], sa0["pos"]))
+            dot_a = nb._v_dot(to_b, sa0["R"]) * float(jdef["side_a"])
+            if dot_a < -0.1:
+                rep.err(f"JCT '{jid}' の side_a={jdef['side_a']} が相手路線方向と逆です (dot*side={dot_a:.3f} < -0.1)")
+        if not is_axial_b:
+            to_a = nb._v_norm(nb._v_sub(sa0["pos"], sb0["pos"]))
+            dot_b = nb._v_dot(to_a, sb0["R"]) * float(jdef["side_b"])
+            if dot_b < -0.1:
+                rep.err(f"JCT '{jid}' の side_b={jdef['side_b']} が相手路線方向と逆です (dot*side={dot_b:.3f} < -0.1)")
+
+        conns = nb.build_jct_connectors(
             jdef,
             ra["samples"],
             ia,
@@ -953,146 +968,136 @@ def check_network_jct_integrity(
             ib,
             rb["width_m"] * 0.5,
             g_mod.cross_point,
-            ramp_width_m=12.0,
+            ramp_width_m=8.0,
             closed_a=closed_a,
             closed_b=closed_b,
         )
-        has_med = bool(rstats.get("has_median", 0.0))
-        ramps_info.append({
-            "id": jid,
-            "jdef": jdef,
-            "samples": rsamps,
-            "stats": rstats,
-            "has_median": has_med,
-            "route_a": jdef["route_a"],
-            "route_b": jdef["route_b"],
-        })
-        if is_axial_a and rsamps:
-            axial_ramp_endpoints.append((rsamps[0]["pos"], rsamps[0]["T"], jid))
-        if is_axial_b and rsamps:
-            axial_ramp_endpoints.append((rsamps[-1]["pos"], rsamps[-1]["T"], jid))
+        for conn in conns:
+            cid = str(conn["id"])
+            rsamps = conn["samples"]
+            rstats = conn["stats"]
+            connectors_info.append(conn)
+            if conn["src_is_axial"] and rsamps:
+                axial_ramp_endpoints.append((rsamps[0]["pos"], rsamps[0]["T"], cid, conn["src_route"], conn["src_lane"], int(conn["src_idx"])))
+            if conn["dst_is_axial"] and rsamps:
+                axial_ramp_endpoints.append((rsamps[-1]["pos"], rsamps[-1]["T"], cid, conn["dst_route"], conn["dst_lane"], int(conn["dst_idx"])))
 
-        # 1) side_a / side_b 向き検証 (途中側方接続)
-        sa = ra["samples"][eia]
-        sb = rb["samples"][eib]
-        if not is_axial_a:
-            to_b = nb._v_norm(nb._v_sub(sb["pos"], sa["pos"]))
-            dot_a = nb._v_dot(to_b, sa["R"]) * float(jdef["side_a"])
-            if dot_a < -0.1:
-                rep.err(f"JCT '{jid}' の side_a={jdef['side_a']} が相手路線方向と逆です (dot*side={dot_a:.3f} < -0.1)")
-        if not is_axial_b:
-            to_a = nb._v_norm(nb._v_sub(sa["pos"], sb["pos"]))
-            dot_b = nb._v_dot(to_a, sb["R"]) * float(jdef["side_b"])
-            if dot_b < -0.1:
-                rep.err(f"JCT '{jid}' の side_b={jdef['side_b']} が相手路線方向と逆です (dot*side={dot_b:.3f} < -0.1)")
+            rt_src = route_lookup[conn["src_route"]]
+            rt_dst = route_lookup[conn["dst_route"]]
+            sa = rt_src["samples"][int(conn["src_idx"])]
+            sb = rt_dst["samples"][int(conn["dst_idx"])]
 
-        # 2) 接線一致検証 (<= 8.0 deg)
-        if len(rsamps) >= 2:
-            ang_a = math.degrees(math.acos(min(1.0, abs(nb._v_dot(rsamps[0]["T"], sa["T"])))))
-            ang_b = math.degrees(math.acos(min(1.0, abs(nb._v_dot(rsamps[-1]["T"], sb["T"])))))
-            if ang_a > 8.0 or ang_b > 8.0:
-                rep.err(f"JCT '{jid}' の接続接線角が過大です (ang_a={ang_a:.2f} deg, ang_b={ang_b:.2f} deg > 8.0)")
-        if len(rsamps) >= 3:
-            p0, p1, p2 = rsamps[0]["pos"], rsamps[1]["pos"], rsamps[2]["pos"]
-            t0_est = nb._v_norm((-3.0 * p0[0] + 4.0 * p1[0] - p2[0], -3.0 * p0[1] + 4.0 * p1[1] - p2[1], -3.0 * p0[2] + 4.0 * p1[2] - p2[2]))
-            q0, q1, q2 = rsamps[-1]["pos"], rsamps[-2]["pos"], rsamps[-3]["pos"]
-            t1_est = nb._v_norm((-3.0 * q0[0] + 4.0 * q1[0] - q2[0], -3.0 * q0[1] + 4.0 * q1[1] - q2[1], -3.0 * q0[2] + 4.0 * q1[2] - q2[2]))
-            est_ang_a = math.degrees(math.acos(min(1.0, abs(nb._v_dot(t0_est, sa["T"])))))
-            est_ang_b = math.degrees(math.acos(min(1.0, abs(nb._v_dot(t1_est, sb["T"])))))
-            if est_ang_a > 8.0 or est_ang_b > 8.0:
-                rep.err(f"JCT '{jid}' の曲線端接線角が 8.0 度を超えています (est_a={est_ang_a:.2f} deg, est_b={est_ang_b:.2f} deg)")
-            if nb._v_dot(t0_est, rsamps[0]["T"]) <= 0.7 or nb._v_dot(t1_est, nb._v_scale(rsamps[-1]["T"], -1.0)) <= 0.7:
-                rep.err(f"JCT '{jid}' の接続端進行方向が反転しています")
+            # 2) 接線一致検証 (<= 8.0 deg)
+            if len(rsamps) >= 2:
+                ang_a = math.degrees(math.acos(min(1.0, abs(nb._v_dot(rsamps[0]["T"], sa["T"])))))
+                ang_b = math.degrees(math.acos(min(1.0, abs(nb._v_dot(rsamps[-1]["T"], sb["T"])))))
+                if ang_a > 8.0 or ang_b > 8.0:
+                    rep.err(f"JCT '{cid}' の接続接線角が過大です (ang_a={ang_a:.2f} deg, ang_b={ang_b:.2f} deg > 8.0)")
+            if len(rsamps) >= 3:
+                p0, p1, p2 = rsamps[0]["pos"], rsamps[1]["pos"], rsamps[2]["pos"]
+                t0_est = nb._v_norm((-3.0 * p0[0] + 4.0 * p1[0] - p2[0], -3.0 * p0[1] + 4.0 * p1[1] - p2[1], -3.0 * p0[2] + 4.0 * p1[2] - p2[2]))
+                q0, q1, q2 = rsamps[-1]["pos"], rsamps[-2]["pos"], rsamps[-3]["pos"]
+                t1_est = nb._v_norm((-3.0 * q0[0] + 4.0 * q1[0] - q2[0], -3.0 * q0[1] + 4.0 * q1[1] - q2[1], -3.0 * q0[2] + 4.0 * q1[2] - q2[2]))
+                est_ang_a = math.degrees(math.acos(min(1.0, abs(nb._v_dot(t0_est, sa["T"])))))
+                est_ang_b = math.degrees(math.acos(min(1.0, abs(nb._v_dot(t1_est, sb["T"])))))
+                if est_ang_a > 8.0 or est_ang_b > 8.0:
+                    rep.err(f"JCT '{cid}' の曲線端接線角が 8.0 度を超えています (est_a={est_ang_a:.2f} deg, est_b={est_ang_b:.2f} deg)")
+                if nb._v_dot(t0_est, rsamps[0]["T"]) <= 0.7 or nb._v_dot(t1_est, nb._v_scale(rsamps[-1]["T"], -1.0)) <= 0.7:
+                    rep.err(f"JCT '{cid}' の接続端進行方向が反転しています")
 
-        # 3) 曲率半径安全性 (minR > half_w AND minR >= 35.0)
-        max_hw = max(
-            max((float(s.get("half_w_l", 6.0)) for s in rsamps), default=6.0),
-            max((float(s.get("half_w_r", 6.0)) for s in rsamps), default=6.0),
-        )
-        min_r = float(rstats["min_curvature_radius_m"])
-        if min_r <= max_hw or min_r < 35.0:
-            rep.err(f"JCT '{jid}' の最小曲率半径が危険です (minR={min_r:.2f}m, max_hw={max_hw:.2f}m)")
+            # 3) 曲率半径安全性 (minR > half_w AND minR >= 35.0)
+            max_hw = max(
+                max((float(s.get("half_w_l", 4.0)) for s in rsamps), default=4.0),
+                max((float(s.get("half_w_r", 4.0)) for s in rsamps), default=4.0),
+            )
+            min_r = float(rstats["min_curvature_radius_m"])
+            if min_r <= max_hw or min_r < 35.0:
+                rep.err(f"JCT '{cid}' の最小曲率半径が危険です (minR={min_r:.2f}m, max_hw={max_hw:.2f}m)")
 
-        # 4) open_left / open_right 完全カバー検証
-        total_r_len = rsamps[-1]["s_m"] if rsamps else 0.0
-        for is_ax, msamps, m_idx, m_side, m_hw, m_closed, from_start in (
-            (is_axial_a, ra["samples"], eia, int(jdef["side_a"]), ra["width_m"] * 0.5, closed_a, True),
-            (is_axial_b, rb["samples"], eib, int(jdef["side_b"]), rb["width_m"] * 0.5, closed_b, False),
-        ):
-            if is_ax:
-                continue
-            thresh = m_hw + 0.5 + 0.55
-            m_open_key = "open_left" if m_side < 0 else "open_right"
-            overlapping_k: list[int] = []
-            for k, rk in enumerate(rsamps):
-                d_end = rk["s_m"] if from_start else (total_r_len - rk["s_m"])
-                if d_end > 160.0:
+            # 4) open_left / open_right 完全カバー検証
+            total_r_len = rsamps[-1]["s_m"] if rsamps else 0.0
+            for is_ax, msamps, m_idx, m_side, m_hw, m_closed, from_start in (
+                (bool(conn["src_is_axial"]), rt_src["samples"], int(conn["src_idx"]), int(conn["src_side"]), rt_src["width_m"] * 0.5, bool(rt_src["closed"]), True),
+                (bool(conn["dst_is_axial"]), rt_dst["samples"], int(conn["dst_idx"]), int(conn["dst_side"]), rt_dst["width_m"] * 0.5, bool(rt_dst["closed"]), False),
+            ):
+                if is_ax:
                     continue
-                j_near, _, _ = nb._project_point_onto_mainline(rk["pos"], msamps, m_idx, m_closed)
-                mj = msamps[j_near]
-                r_side = -1 if nb._v_dot(nb._v_sub(mj["pos"], rk["pos"]), rk["R"]) < 0.0 else 1
-                hw_side = float(rk["half_w_l"] if r_side < 0 else rk["half_w_r"])
-                p_edge = g_mod.cross_point(rk, r_side * hw_side, 0.0)
-                _, u_j, _ = nb._project_point_onto_mainline(p_edge, msamps, m_idx, m_closed)
-                if m_side * u_j < thresh:
-                    overlapping_k.append(k)
-                    r_key = "open_left" if r_side < 0 else "open_right"
-                    if not bool(rk.get(r_key, False)):
-                        rep.err(f"JCT '{jid}' ランプサンプル k={k} の本線側壁 ({r_key}) が未開口です")
-                    if k > 0:
-                        prev_rk = rsamps[k - 1]
-                        prev_r_side = -1 if nb._v_dot(nb._v_sub(mj["pos"], prev_rk["pos"]), prev_rk["R"]) < 0.0 else 1
-                        prev_r_key = "open_left" if prev_r_side < 0 else "open_right"
-                        if not bool(prev_rk.get(prev_r_key, False)):
-                            rep.err(f"JCT '{jid}' ランプセグメント k={k-1} の本線側壁 ({prev_r_key}) が未開口です")
-            if not overlapping_k:
-                rep.err(f"JCT '{jid}' 側方合流部でランプ側壁開口が検出されません")
-                continue
+                thresh = m_hw + 0.5 + 0.55
+                m_open_key = "open_left" if m_side < 0 else "open_right"
+                overlapping_k: list[int] = []
+                for k, rk in enumerate(rsamps):
+                    d_end = rk["s_m"] if from_start else (total_r_len - rk["s_m"])
+                    if d_end > 160.0:
+                        continue
+                    j_near, _, _ = nb._project_point_onto_mainline(rk["pos"], msamps, m_idx, m_closed, search_rad=35)
+                    mj = msamps[j_near]
+                    if abs(rk["pos"][2] - mj["pos"][2]) >= 3.5:
+                        continue
+                    r_side = -1 if nb._v_dot(nb._v_sub(mj["pos"], rk["pos"]), rk["R"]) < 0.0 else 1
+                    hw_side = float(rk["half_w_l"] if r_side < 0 else rk["half_w_r"])
+                    p_edge = g_mod.cross_point(rk, r_side * hw_side, 0.0)
+                    _, u_j, _ = nb._project_point_onto_mainline(p_edge, msamps, m_idx, m_closed, search_rad=35)
+                    if m_side * u_j < thresh:
+                        overlapping_k.append(k)
+                        r_key = "open_left" if r_side < 0 else "open_right"
+                        if not bool(rk.get(r_key, False)):
+                            rep.err(f"JCT '{cid}' ランプサンプル k={k} の本線側壁 ({r_key}) が未開口です")
+                        if k > 0:
+                            prev_rk = rsamps[k - 1]
+                            prev_r_side = -1 if nb._v_dot(nb._v_sub(mj["pos"], prev_rk["pos"]), prev_rk["R"]) < 0.0 else 1
+                            prev_r_key = "open_left" if prev_r_side < 0 else "open_right"
+                            if not bool(prev_rk.get(prev_r_key, False)):
+                                rep.err(f"JCT '{cid}' ランプセグメント k={k-1} の本線側壁 ({prev_r_key}) が未開口です")
+                if not overlapping_k:
+                    rep.err(f"JCT '{cid}' 側方合流部でランプ側壁開口が検出されません")
+                    continue
 
-            k_lo = max(0, min(overlapping_k) - 1)
-            k_hi = min(len(rsamps) - 1, max(overlapping_k) + 1)
-            n_m = len(msamps)
-            main_open_hits = 0
-            for d in range(-22, 23):
-                if m_closed:
-                    j = (m_idx + d) % n_m
-                    jn = (j + 1) % n_m
-                else:
-                    j = m_idx + d
-                    jn = j + 1
-                    if j < 0 or jn >= n_m:
-                        continue
-                seg_mid = nb._v_scale(nb._v_add(msamps[j]["pos"], msamps[jn]["pos"]), 0.5)
-                r_mid_dir = nb._v_norm(nb._v_add(msamps[j]["R"], msamps[jn]["R"]))
-                best_d2 = float("inf")
-                best_u_on_m = 9999.0
-                within_span = False
-                for k in range(k_lo, k_hi):
-                    ra_k, rb_k = rsamps[k], rsamps[k + 1]
-                    rsa = -1 if nb._v_dot(nb._v_sub(seg_mid, ra_k["pos"]), ra_k["R"]) < 0.0 else 1
-                    rsb = -1 if nb._v_dot(nb._v_sub(seg_mid, rb_k["pos"]), rb_k["R"]) < 0.0 else 1
-                    pa_e = g_mod.cross_point(ra_k, rsa * float(ra_k["half_w_l"] if rsa < 0 else ra_k["half_w_r"]), 0.0)
-                    pb_e = g_mod.cross_point(rb_k, rsb * float(rb_k["half_w_l"] if rsb < 0 else rb_k["half_w_r"]), 0.0)
-                    ab = nb._v_sub(pb_e, pa_e)
-                    ab2 = nb._v_dot(ab, ab)
-                    if ab2 < 1e-6:
-                        continue
-                    t_raw = nb._v_dot(nb._v_sub(seg_mid, pa_e), ab) / ab2
-                    if -0.05 <= t_raw <= 1.05:
-                        t_c = max(0.0, min(1.0, t_raw))
-                        proj_e = nb._v_add(pa_e, nb._v_scale(ab, t_c))
-                        diff = nb._v_sub(proj_e, seg_mid)
-                        d2 = nb._v_dot(diff, diff)
-                        if d2 < best_d2:
-                            best_d2 = d2
-                            best_u_on_m = nb._v_dot(diff, r_mid_dir)
-                            within_span = True
-                if within_span and m_side * best_u_on_m < thresh:
-                    main_open_hits += 1
-                    if not bool(msamps[j].get(m_open_key, False)):
-                        rep.err(f"JCT '{jid}' の本線セグメント j={j} ({m_open_key}) が未開口です")
-            if main_open_hits == 0:
-                rep.err(f"JCT '{jid}' 側方合流部で本線側壁開口 ({m_open_key}) が検出されません")
+                k_lo = max(0, min(overlapping_k) - 1)
+                k_hi = min(len(rsamps) - 1, max(overlapping_k) + 1)
+                n_m = len(msamps)
+                main_open_hits = 0
+                for d in range(-28, 29):
+                    if m_closed:
+                        j = (m_idx + d) % n_m
+                        jn = (j + 1) % n_m
+                    else:
+                        j = m_idx + d
+                        jn = j + 1
+                        if j < 0 or jn >= n_m:
+                            continue
+                    seg_mid = nb._v_scale(nb._v_add(msamps[j]["pos"], msamps[jn]["pos"]), 0.5)
+                    r_mid_dir = nb._v_norm(nb._v_add(msamps[j]["R"], msamps[jn]["R"]))
+                    best_d2 = float("inf")
+                    best_u_on_m = 9999.0
+                    within_span = False
+                    for k in range(k_lo, k_hi):
+                        ra_k, rb_k = rsamps[k], rsamps[k + 1]
+                        if abs(ra_k["pos"][2] - seg_mid[2]) >= 3.5 and abs(rb_k["pos"][2] - seg_mid[2]) >= 3.5:
+                            continue
+                        rsa = -1 if nb._v_dot(nb._v_sub(seg_mid, ra_k["pos"]), ra_k["R"]) < 0.0 else 1
+                        rsb = -1 if nb._v_dot(nb._v_sub(seg_mid, rb_k["pos"]), rb_k["R"]) < 0.0 else 1
+                        pa_e = g_mod.cross_point(ra_k, rsa * float(ra_k["half_w_l"] if rsa < 0 else ra_k["half_w_r"]), 0.0)
+                        pb_e = g_mod.cross_point(rb_k, rsb * float(rb_k["half_w_l"] if rsb < 0 else rb_k["half_w_r"]), 0.0)
+                        ab = nb._v_sub(pb_e, pa_e)
+                        ab2 = nb._v_dot(ab, ab)
+                        if ab2 < 1e-6:
+                            continue
+                        t_raw = nb._v_dot(nb._v_sub(seg_mid, pa_e), ab) / ab2
+                        if -0.05 <= t_raw <= 1.05:
+                            t_c = max(0.0, min(1.0, t_raw))
+                            proj_e = nb._v_add(pa_e, nb._v_scale(ab, t_c))
+                            diff = nb._v_sub(proj_e, seg_mid)
+                            d2 = nb._v_dot(diff, diff)
+                            if d2 < best_d2:
+                                best_d2 = d2
+                                best_u_on_m = nb._v_dot(diff, r_mid_dir)
+                                within_span = True
+                    if within_span and m_side * best_u_on_m < thresh:
+                        main_open_hits += 1
+                        if not bool(msamps[j].get(m_open_key, False)):
+                            rep.err(f"JCT '{cid}' の本線セグメント j={j} ({m_open_key}) が未開口です")
+                if main_open_hits == 0:
+                    rep.err(f"JCT '{cid}' 側方合流部で本線側壁開口 ({m_open_key}) が検出されません")
 
     # 5) セクター .dae 全数の Colmesh-1 水密性検査 + bbox キャッシュ
     sectors_dir = LEVEL_DIR / "art" / "shapes" / "sectors"
@@ -1161,10 +1166,21 @@ def check_network_jct_integrity(
             r_e = s_end["R"]
             u_e = s_end["U"]
 
-            axially_connected = any(
-                nb._v_len(nb._v_sub(pos_e, r_pos)) <= 1.0 and abs(nb._v_dot(t_e, r_t)) >= 0.98
-                for r_pos, r_t, _ in axial_ramp_endpoints
+            dual_conn = any(
+                rlane == "BOTH" and nb._v_len(nb._v_sub(pos_e, r_pos)) <= 1.0 and abs(nb._v_dot(t_e, r_t)) >= 0.98
+                for r_pos, r_t, _, _, rlane, _ in axial_ramp_endpoints
             )
+            split_lanes = {
+                rlane
+                for r_pos, r_t, _, r_rid, rlane, _ in axial_ramp_endpoints
+                if r_rid == rid and rlane in ("LEFT", "RIGHT")
+                and abs(nb._v_dot(t_e, r_t)) >= 0.98
+                and nb._v_len(nb._v_sub(
+                    g_mod.cross_point(s_end, (-1.0 if rlane == "LEFT" else 1.0) * 0.5 * (hw + 0.50), 0.0),
+                    r_pos,
+                )) <= 1.5
+            }
+            axially_connected = dual_conn or (split_lanes == {"LEFT", "RIGHT"})
             if axially_connected:
                 continue
 
@@ -1238,16 +1254,16 @@ def check_network_jct_integrity(
             gy = int(math.floor(mid_y / grid_cell))
             main_seg_grid.setdefault((gx, gy), []).append((rid, pa, ab, ab2, r_dir, u_dir, m_hw))
 
-    ramp_meta_by_id = {rm["id"]: rm for rm in ramps_info}
+    ramp_meta_by_id = {rm["id"]: rm for rm in connectors_info}
     jct_daes = sorted(sectors_dir.glob("jct_*.dae"))
-    if len(jct_daes) != 15:
-        rep.err(f"jct_*.dae ファイル数が 15 ではありません (現在={len(jct_daes)})")
+    if len(jct_daes) != 29:
+        rep.err(f"jct_*.dae ファイル数が 29 (直結1 + 片方向28) ではありません (現在={len(jct_daes)})")
 
     for jdae in jct_daes:
         jid = jdae.stem
         rmeta = ramp_meta_by_id.get(jid, {})
         has_med = bool(rmeta.get("has_median", False))
-        conn_routes = {rmeta.get("route_a", ""), rmeta.get("route_b", "")}
+        conn_routes = {rmeta.get("src_route", ""), rmeta.get("dst_route", "")}
         intrusion_hits = 0
         first_hit_desc = ""
         for p0, p1, p2 in col_cache.get(jdae, {}).get("c1_col_wall", ()):
@@ -1275,9 +1291,180 @@ def check_network_jct_integrity(
             rep.err(f"JCT '{jid}' の Colmesh-1 壁が本線車道へ {intrusion_hits} 箇所侵入しています ({first_hit_desc})")
 
     rep.ok(
-        f"ネットワーク・全15 JCT・全18路線終端・Colmesh-1水密性/非侵入 検証 OK "
-        f"(JCT={len(jct_defs)}, 終端={endpoint_count}, セクターDAE={len(sector_daes)})"
+        f"ネットワーク・全15 JCT ({len(connectors_info)}コネクタ)・全18路線終端・Colmesh-1水密性/非侵入 検証 OK "
+        f"(JCT={len(jct_defs)}, コネクタ={len(connectors_info)}, 終端={endpoint_count}, セクターDAE={len(sector_daes)})"
     )
+
+    check_lane_separation_integrity(rep, route_lookup, connectors_info, sectors_dir, nb, main_seg_grid, grid_cell)
+
+
+def check_lane_separation_integrity(
+    rep: ValidationReport,
+    route_lookup: dict[str, dict[str, Any]],
+    connectors_info: list[dict[str, Any]],
+    sectors_dir: Path,
+    nb: Any,
+    main_seg_grid: dict[tuple[int, int], list[Any]],
+    grid_cell: float,
+) -> None:
+    """全JCT 左車線(+T) / 右車線(-T) 完全分離・混在車線ゼロを6項目で検証する。"""
+    dual_conns = [c for c in connectors_info if c.get("connector_type") == "dual_axial"]
+    oneway_conns = [c for c in connectors_info if c.get("connector_type") == "oneway"]
+
+    # L1) 非分離双方向ランプゼロ検証
+    if len(connectors_info) != 29 or len(dual_conns) != 1 or len(oneway_conns) != 28:
+        rep.err(
+            f"JCTコネクタ構成が不正です (total={len(connectors_info)}, dual_axial={len(dual_conns)}, oneway={len(oneway_conns)}; "
+            f"期待=29 / 1 / 28)"
+        )
+    bad_bidir = [c["id"] for c in connectors_info if (not c.get("has_median", False)) and c.get("connector_type") != "oneway"]
+    if bad_bidir:
+        rep.err(f"中央分離帯無し双方向ランプが検出されました: {bad_bidir}")
+
+    # L2) LHT 始終端進行方向・接続サイド符号一致検証
+    for c in oneway_conns:
+        cid = str(c["id"])
+        rs = c["samples"]
+        if len(rs) < 2:
+            rep.err(f"片方向ランプ '{cid}' のサンプル数が不足しています")
+            continue
+        for ep_role, r_samp, r_id, lane, idx_key in (
+            ("src", rs[0], str(c["src_route"]), str(c["src_lane"]), int(c["src_idx"])),
+            ("dst", rs[-1], str(c["dst_route"]), str(c["dst_lane"]), int(c["dst_idx"])),
+        ):
+            if lane not in ("LEFT", "RIGHT"):
+                rep.err(f"片方向ランプ '{cid}' の {ep_role}_lane='{lane}' が LEFT/RIGHT ではありません")
+                continue
+            ms = route_lookup[r_id]["samples"][idx_key]
+            flow = nb.lane_flow_vector(ms, lane)
+            dot = nb._v_dot(r_samp["T"], flow)
+            if dot < 0.95:
+                rep.err(f"片方向ランプ '{cid}' ({ep_role}={r_id}.{lane}) の進行方向が LHT と不一致です (dot={dot:.3f} < 0.95)")
+            u_off = nb._v_dot(nb._v_sub(r_samp["pos"], ms["pos"]), ms["R"])
+            if lane == "LEFT" and u_off >= 0.0:
+                rep.err(f"片方向ランプ '{cid}' ({ep_role}={r_id}.LEFT) が本線右側へ接続しています (u={u_off:.2f}m)")
+            if lane == "RIGHT" and u_off <= 0.0:
+                rep.err(f"片方向ランプ '{cid}' ({ep_role}={r_id}.RIGHT) が本線左側へ接続しています (u={u_off:.2f}m)")
+
+    # L3) 逆車線空間侵入（混在車線）自動検知
+    cross_hits = 0
+    for c in oneway_conns:
+        cid = str(c["id"])
+        allowed = {(str(c["src_route"]), str(c["src_lane"])), (str(c["dst_route"]), str(c["dst_lane"]))}
+        for k, rk in enumerate(c["samples"]):
+            px, py, pz = rk["pos"]
+            gx = int(math.floor(px / grid_cell))
+            gy = int(math.floor(py / grid_cell))
+            for ox in (-1, 0, 1):
+                for oy in (-1, 0, 1):
+                    for rid, pa, ab, ab2, r_dir, u_dir, m_hw in main_seg_grid.get((gx + ox, gy + oy), ()):
+                        t_raw = nb._v_dot(nb._v_sub((px, py, pz), pa), ab) / ab2
+                        if 0.0 <= t_raw <= 1.0:
+                            proj = nb._v_add(pa, nb._v_scale(ab, t_raw))
+                            diff = nb._v_sub((px, py, pz), proj)
+                            u_m = nb._v_dot(diff, r_dir)
+                            v_m = nb._v_dot(diff, u_dir)
+                            if abs(u_m) < (m_hw - 0.5) and abs(v_m) < 5.5:
+                                lane_here = "LEFT" if u_m < 0.0 else "RIGHT"
+                                t_m = nb._v_norm(ab)
+                                flow_here = t_m if lane_here == "LEFT" else nb._v_scale(t_m, -1.0)
+                                dot_here = nb._v_dot(rk["T"], flow_here)
+                                if (rid, lane_here) not in allowed or dot_here < 0.85:
+                                    cross_hits += 1
+                                    rep.err(
+                                        f"混在車線検知: '{cid}' k={k} が {rid}.{lane_here} へ違法侵入 "
+                                        f"(u={u_m:.2f}m, v={v_m:.2f}m, dot={dot_here:.2f}, allowed={sorted(allowed)})"
+                                    )
+                                    break
+
+    # L4) ペアランプ 3D クリアランス検証 (dxy < 8.5m AND |dz| < 5.2m ゼロ)
+    by_jct: dict[str, list[dict[str, Any]]] = {}
+    for c in oneway_conns:
+        by_jct.setdefault(str(c["jct_id"]), []).append(c)
+    for jid, pair in sorted(by_jct.items()):
+        if len(pair) != 2:
+            rep.err(f"JCT '{jid}' の片方向ランプ本数が 2 本ではありません (現在={len(pair)})")
+            continue
+        r1, r2 = pair[0]["samples"], pair[1]["samples"]
+        min_dxy_same_z = float("inf")
+        for s1 in r1:
+            p1 = s1["pos"]
+            for s2 in r2:
+                p2 = s2["pos"]
+                dz = abs(p1[2] - p2[2])
+                if dz < 5.2:
+                    dxy = math.hypot(p1[0] - p2[0], p1[1] - p2[1])
+                    if dxy < min_dxy_same_z:
+                        min_dxy_same_z = dxy
+        if min_dxy_same_z < 8.5:
+            rep.err(f"JCT '{jid}' のペアランプ間水平距離が 8.5m 未満で同一高度干渉しています (min_dxy={min_dxy_same_z:.2f}m, |dz|<5.2m)")
+
+    # L5) 専用舗装マテリアル検証 & c1_asphalt_road ゼロ検証
+    mat_path = LEVEL_DIR / "main.materials.json"
+    mats_data = json.loads(mat_path.read_text(encoding="utf-8")) if mat_path.is_file() else {}
+    for req_mat in ("c1_ramp_asphalt", "c1_asphalt_plain"):
+        if req_mat not in mats_data:
+            rep.err(f"main.materials.json に片方向ランプ用マテリアル '{req_mat}' が登録されていません")
+    tex_dir = LEVEL_DIR / "art" / "textures"
+    for req_tex in ("c1_ramp_asphalt_d.png", "c1_asphalt_plain_d.png"):
+        if not (tex_dir / req_tex).is_file():
+            rep.err(f"必須ランプテクスチャが存在しません: {req_tex}")
+
+    for c in oneway_conns:
+        cid = str(c["id"])
+        jdae = sectors_dir / f"{cid}.dae"
+        if not jdae.is_file():
+            rep.err(f"片方向ランプ DAE が見つかりません: {jdae.name}")
+            continue
+        geom_tris, vis_gids, col_gids, lod_gids = _parse_dae_mesh_triangles(jdae)
+        used_mats: set[str] = set()
+        for gid in (*vis_gids, *col_gids, *lod_gids):
+            used_mats.update(geom_tris.get(gid, {}).keys())
+        if "c1_asphalt_road" in used_mats:
+            rep.err(f"片方向ランプ '{cid}.dae' に本線4車線用マテリアル 'c1_asphalt_road' が混入しています")
+        if "c1_ramp_asphalt" not in used_mats:
+            rep.err(f"片方向ランプ '{cid}.dae' に 'c1_ramp_asphalt' が使用されていません")
+
+    # L6) AI map.json 車線完全一致検証
+    map_path = LEVEL_DIR / "map.json"
+    segments = json.loads(map_path.read_text(encoding="utf-8")).get("segments", {}) if map_path.is_file() else {}
+    for seg_name, seg in segments.items():
+        if seg_name.startswith("shutoko_ramp_"):
+            if (
+                seg.get("oneWay") is not True
+                or seg.get("autoLanes") is not False
+                or int(seg.get("lanesLeft", 0)) < 1
+                or int(seg.get("lanesRight", -1)) != 0
+                or seg.get("flipDirection") is not False
+            ):
+                rep.err(f"map.json セグメント '{seg_name}' の片方向 LHT 設定が不正です: {seg}")
+
+    def _matches_wp_lane(wp_name: str, route_id: str, lane: str) -> bool:
+        if route_id == "c1":
+            return wp_name.startswith("wp_outer_" if lane == "LEFT" else "wp_inner_")
+        return wp_name.startswith(f"wp_{route_id}_fwd_" if lane == "LEFT" else f"wp_{route_id}_rev_")
+
+    for c in oneway_conns:
+        cid = str(c["id"])
+        seg_name = f"shutoko_ramp_{cid}"
+        seg = segments.get(seg_name)
+        if not seg:
+            rep.err(f"map.json に片方向ランプセグメント '{seg_name}' がありません")
+            continue
+        nodes = seg.get("nodes", [])
+        if len(nodes) < 2:
+            rep.err(f"map.json '{seg_name}' のノード数が不足しています")
+            continue
+        if not _matches_wp_lane(str(nodes[0]), str(c["src_route"]), str(c["src_lane"])):
+            rep.err(f"map.json '{seg_name}' 始端 '{nodes[0]}' が src ({c['src_route']}.{c['src_lane']}) と不一致です")
+        if not _matches_wp_lane(str(nodes[-1]), str(c["dst_route"]), str(c["dst_lane"])):
+            rep.err(f"map.json '{seg_name}' 終端 '{nodes[-1]}' が dst ({c['dst_route']}.{c['dst_lane']}) と不一致です")
+
+    if cross_hits == 0 and len(oneway_conns) == 28:
+        rep.ok(
+            "全JCT 車線完全分離・混在車線ゼロ・ペア3Dクリアランス・専用舗装・AI LHTリンク 6項目検証 OK "
+            f"(dual_axial={len(dual_conns)}, oneway={len(oneway_conns)})"
+        )
 
 
 def check_long_bridges(

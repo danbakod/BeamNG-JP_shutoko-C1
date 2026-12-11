@@ -193,3 +193,35 @@ Phase 4 実機テストおよびスクリーンショット検証により、以
 3. **`python tools/build_mod_zip.py --deploy "D:\BeamNG.drive\current\mods"`**:
    - `245` ファイル、**`27.881 MB`**（`28,550.4 KB` / `29,235,645 bytes`）の ZIP パッケージを生成し、古い `.cdae` キャッシュ **`112` ファイル** を自動パージして実機 mods フォルダへデプロイ完了。
 
+---
+
+## 追記 (2026-12-10): 全15 JCT 左車線(+T)/右車線(-T) 完全分離＆混在車線自動検知の実装
+
+### 変更背景
+実機スクリーンショットにて、片側・双方向が1本の非分離ランプ (`12m`, `has_median=False`) に混在して接続されている箇所や、狭いゴアテーパ上で4車線用テクスチャ (`c1_asphalt_road`) の白線・黄色線が縞状に圧縮される問題が確認されました。そのため、JCTの道路接続に集中し、LHT（左側通行）で **左車線 (`LEFT`: `u < 0`, `+T`) と右車線 (`RIGHT`: `u > 0`, `-T`) を物理メッシュ・テクスチャ・AIナビのすべてで厳密分離** し、混在車線を自動検知する仕組みを実装しました。
+
+### 変更対象ファイルと修正内容
+1. [data/shutoko_network.json](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/data/shutoko_network.json)
+   - `jct_daishi_k6` の `offset_a_m` を `-90.0` → **`-240.0`** へ調整し、`r1_haneda` 終端側での分岐・オーバーパスクリアランスを確保。
+2. [tools/scenery_builder.py](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/tools/scenery_builder.py)
+   - 片方向2車線ランプ専用テクスチャ `c1_ramp_asphalt_d.png`（512×512: 黄色センターラインなし、両外側白実線＋中央白破線）と、ゴア部専用無地テクスチャ `c1_asphalt_plain_d.png`（256×256: 白線なし）を追加。
+3. [tools/network_builder.py](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/tools/network_builder.py)
+   - `lane_flow_vector` / `lane_outer_side` および `build_jct_connectors` を新規実装し、全15 JCT を `dual_axial` 1本 (`jct_daishi_yokohane`, `21m`, `has_median=True`) ＋ `oneway` **28本**（各 `8.0m`, `has_median=False`）＝ **計29コネクタ** として生成。
+   - `END_TO_SIDE` 13箇所は終端側 Y字ノーズ分離（28m直線スタブ）＋側方本線への同サイド平面ゴア接続＋反対サイド **3スパンC1連続立体オーバーパス**（`+6.8m..+7.6m` 跨線橋、非対称ハンドル＋早期上昇対応）を構築し、全ランプでペアランプ間のネイティブ3D離隔（`dxy >= 8.5m` または `|dz| >= 5.2m`）を達成（`minR >= 35.2m`, `maxG <= 5.13%`）。
+   - `SIDE_TO_SIDE` (`jct_nishishinjuku`) を `r4.RIGHT -> c2.RIGHT`（C2東側迂回 `minR=35.2m, maxG=1.92%`）と `c2.LEFT -> r4.LEFT`（C2西側〜R4[18]高架下10m通過〜R4北側合流 `minR=43.3m, maxG=1.63%`）の2系統へ分離し、本線干渉ゼロ・ペア干渉ゼロ・初台〜C2〜C1 のAI有向閉路確立を実現。
+   - `_apply_oneway_side_openings` で側方合流・分岐部の壁開口と `col_ext=0.35`（トンネル天井ボウタイ法線反転防止）を適用し、`build_route_segment_meshes`（Visual / LOD / `Colmesh-1`）が `is_gore` に `c1_asphalt_plain`、片方向ランプ本線に `c1_ramp_asphalt` を割り当て `c1_asphalt_road` を完全に使わないよう改修。
+4. [tools/generate_c1_greybox.py](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/tools/generate_c1_greybox.py)
+   - `main.materials.json` に `c1_ramp_asphalt` / `c1_asphalt_plain` を登録。
+   - JCT生成を `network_builder.build_jct_connectors` に切り替え、AI `map.json` の全 `shutoko_ramp_*` セグメントを `oneWay: true, autoLanes: false, lanesLeft: 2, lanesRight: 0` とし、`LEFT` (`wp_outer_` / `wp_*_fwd_`)・`RIGHT` (`wp_inner_` / `wp_*_rev_`) を厳密に連結。
+5. [tools/validate_mod.py](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/tools/validate_mod.py)
+   - `check_network_jct_integrity` を29コネクタ・Y字ノーズ分離対応へ更新し、**6項目の車線分離・混在車線自動検知テスト（`check_lane_separation_integrity`）** を追加（非分離双方向ゼロ、LHT始終端方向一致 `dot >= 0.95`、逆車線空間侵入ゼロ、ペアランプ3Dクリアランス、専用舗装・`c1_asphalt_road` 排除、AI `map.json` LHT車線一致）。
+
+### 検証・デプロイ結果（実測値）
+1. **`python tools/generate_c1_greybox.py`**（終了コード `0`）:
+   - 総延長 約 **`160.93 km`**、道路セクター **`112`**（`dual_axial=1`, `oneway=28`）、AI Waypoints **`7,104`**、`map.json` セグメント **`64`**。
+2. **`python tools/validate_mod.py`**（終了コード `0`）:
+   - **`PASS=10, WARN=0, FAIL=0`**（全10テスト合格、混在車線 `0` 件、全112 `.dae` `Colmesh-1` 奇数境界エッジ `0`、本線壁侵入 `0`）。
+3. **`python tools/build_mod_zip.py --deploy "D:\BeamNG.drive\current\mods"`**（終了コード `0`）:
+   - 格納ファイル **`261`**、サイズ **`30.084 MB`**（`30,805.6 KB` / 目標200MB以下）、古い `.cdae` キャッシュ **`119` ファイル** を自動削除し `D:\BeamNG.drive\current\mods\beamng_jp_c1_loop.zip` へデプロイ完了。
+
+

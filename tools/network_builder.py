@@ -1483,6 +1483,844 @@ def _add_terminal_wall_block(
     )
 
 
+def lane_flow_vector(sample: dict[str, Any], lane: str) -> Vec3:
+    """LHT車線 ('LEFT'=+T / 'RIGHT'=-T) の進行方向単位ベクトルを返す。"""
+    if lane == "LEFT":
+        return sample["T"]
+    if lane == "RIGHT":
+        return _v_scale(sample["T"], -1.0)
+    raise ValueError(f"Unknown lane '{lane}'; expected 'LEFT' or 'RIGHT'")
+
+
+def lane_outer_side(lane: str) -> int:
+    """LHT車線に対応する外側サイド符号 ('LEFT'=-1 / 'RIGHT'=+1) を返す。"""
+    if lane == "LEFT":
+        return -1
+    if lane == "RIGHT":
+        return 1
+    raise ValueError(f"Unknown lane '{lane}'; expected 'LEFT' or 'RIGHT'")
+
+
+def _shift_mainline_idx(samples: list[dict[str, Any]], idx: int, dist_m: float, closed: bool) -> int:
+    if abs(dist_m) < 1e-6 or len(samples) < 2:
+        return idx
+    step_m = max(1.0, (samples[-1]["s_m"] - samples[0]["s_m"]) / max(1, len(samples) - 1))
+    shift = int(round(dist_m / step_m))
+    n = len(samples)
+    if closed:
+        return (idx + shift) % n
+    return max(0, min(n - 1, idx + shift))
+
+
+def _resample_polyline(pts: list[Vec3], step_m: float = 15.0) -> list[Vec3]:
+    """折れ線を一定間隔 (~step_m) で等弧長リサンプリングする。"""
+    if len(pts) < 2:
+        return list(pts)
+    cum = [0.0]
+    for i in range(len(pts) - 1):
+        cum.append(cum[-1] + _v_len(_v_sub(pts[i + 1], pts[i])))
+    total = cum[-1]
+    if total < 1e-3:
+        return [pts[0], pts[-1]]
+    n_seg = max(2, int(round(total / step_m)))
+    out: list[Vec3] = [pts[0]]
+    cur = 0
+    for k in range(1, n_seg):
+        target = total * (k / n_seg)
+        while cur + 1 < len(cum) - 1 and cum[cur + 1] < target:
+            cur += 1
+        d0, d1 = cum[cur], cum[cur + 1]
+        frac = (target - d0) / max(1e-6, d1 - d0)
+        frac = max(0.0, min(1.0, frac))
+        out.append(_v_lerp(pts[cur], pts[cur + 1], frac))
+    out.append(pts[-1])
+    return out
+
+
+def _hermite_curve_pts(
+    p0: Vec3, t0: Vec3, p1: Vec3, t1: Vec3, k0: float, k1: float, step_m: float = 13.0
+) -> list[Vec3]:
+    chord = _v_len(_v_sub(p1, p0))
+    n_steps = max(4, int(round(max(chord, 20.0) / step_m)))
+    pts: list[Vec3] = []
+    for i in range(n_steps + 1):
+        u = i / n_steps
+        u2 = u * u
+        u3 = u2 * u
+        h00 = 2.0 * u3 - 3.0 * u2 + 1.0
+        h10 = u3 - 2.0 * u2 + u
+        h01 = -2.0 * u3 + 3.0 * u2
+        h11 = u3 - u2
+        pts.append((
+            h00 * p0[0] + h10 * k0 * t0[0] + h01 * p1[0] + h11 * k1 * t1[0],
+            h00 * p0[1] + h10 * k0 * t0[1] + h01 * p1[1] + h11 * k1 * t1[1],
+            h00 * p0[2] + h10 * k0 * t0[2] + h01 * p1[2] + h11 * k1 * t1[2],
+        ))
+    return pts
+
+
+def _eval_pts_metrics(pts: list[Vec3]) -> tuple[float, float]:
+    """点列の (min_curvature_radius_m, max_grade_ratio) を返す。"""
+    min_r = 99999.0
+    max_g = 0.0
+    for i in range(len(pts) - 1):
+        d = _v_sub(pts[i + 1], pts[i])
+        xy = math.hypot(d[0], d[1])
+        if xy > 0.5:
+            max_g = max(max_g, abs(d[2]) / xy)
+    for i in range(1, len(pts) - 1):
+        a = _v_sub(pts[i], pts[i - 1])
+        b = _v_sub(pts[i + 1], pts[i])
+        la, lb = math.hypot(a[0], a[1]), math.hypot(b[0], b[1])
+        if la < 0.5 or lb < 0.5:
+            continue
+        dot = max(-1.0, min(1.0, (a[0] * b[0] + a[1] * b[1]) / (la * lb)))
+        ang = math.acos(dot)
+        if ang > 1e-4:
+            r = 0.5 * (la + lb) / ang
+            if r < min_r:
+                min_r = r
+    return min_r, max_g
+
+
+def _build_side_gore_points(
+    msamps: list[dict[str, Any]],
+    anchor_idx: int,
+    m_side: int,
+    m_hw: float,
+    m_closed: bool,
+    cross_point: Callable[[dict[str, Any], float, float], Vec3],
+    *,
+    is_exit: bool,
+    ramp_hw: float = 4.0,
+) -> tuple[list[dict[str, Any]], Vec3, Vec3]:
+    """
+    本線側方 (m_side = -1:LEFT / +1:RIGHT) の 45m ゴア区間を生成する。
+    - is_exit=True : 本線から分岐流出 (pos[0] が本線縁接触チップ, pos[-1] が離脱点)
+    - is_exit=False: 本線へ合流流入 (pos[0] が進入点, pos[-1] が本線縁接触チップ)
+    戻り値: (gore_items, outer_anchor_pos, outer_anchor_tangent)
+    """
+    m_flow_sign = 1 if m_side < 0 else -1
+    gore_len = 45.0
+    n_steps = 4
+    items: list[dict[str, Any]] = []
+    for k in range(n_steps + 1):
+        frac = k / n_steps
+        d_m = gore_len * frac if is_exit else gore_len * (frac - 1.0)
+        ms = _sample_along_mainline(
+            msamps,
+            anchor_idx,
+            m_flow_sign if d_m >= 0.0 else -m_flow_sign,
+            abs(d_m),
+            m_closed,
+        )
+        t_flow = ms["T"] if m_flow_sign > 0 else _v_scale(ms["T"], -1.0)
+        prog = frac if is_exit else (1.0 - frac)
+        sm_p = _smoothstep(prog)
+        # frac=0(チップ側) で本線外壁外縁(m_hw)に接し、prog=1 で m_hw + 4.55m (完全離脱)
+        u_off = m_side * (m_hw + 0.85 + 3.70 * sm_p)
+        hw_near = 0.85 + (ramp_hw - 0.85) * sm_p
+        hw_far = 0.65 + (ramp_hw - 0.65) * sm_p
+        pos = cross_point(ms, u_off, 0.0)
+        # LHT 進行方向から見て本線は常に右側 (+R_ramp = hw_r)
+        items.append({
+            "pos": pos,
+            "T_hint": t_flow,
+            "half_w_l": hw_far,
+            "half_w_r": hw_near,
+            "is_gore": True,
+            "main_anchor_idx": ms.get("idx", anchor_idx),
+        })
+    outer_item = items[-1] if is_exit else items[0]
+    return items, outer_item["pos"], outer_item["T_hint"]
+
+
+def _build_axial_lane_stub(
+    e_samps: list[dict[str, Any]],
+    e_idx: int,
+    e_hw: float,
+    lane: str,
+    cross_point: Callable[[dict[str, Any], float, float], Vec3],
+    *,
+    is_departing_e: bool,
+    ramp_hw: float = 4.0,
+) -> tuple[list[dict[str, Any]], Vec3, Vec3]:
+    """
+    開区間路線終端の Y 字ノーズ分離スタブ (0m -> 28m, 本線外向き直線延長) を生成する。
+    """
+    s_e = e_samps[e_idx]
+    e_outward = _v_scale(s_e["T"], -1.0) if e_idx == 0 else s_e["T"]
+    t_flow = lane_flow_vector(s_e, lane)
+    u_mag = 0.5 * (e_hw + 0.50)
+    u_lane = -u_mag if lane == "LEFT" else u_mag
+    hw_lane = max(0.8, 0.5 * (e_hw - 0.50))
+
+    # 2cm 本線外へ離して端面 z-fighting / Cap 干渉を防ぐ
+    p_base = _v_add(cross_point(s_e, u_lane, 0.0), _v_scale(e_outward, 0.02))
+    stub_dists = [0.0, 14.0, 28.0] if is_departing_e else [28.0, 14.0, 0.0]
+    items: list[dict[str, Any]] = []
+    for d in stub_dists:
+        frac = d / 28.0
+        hw = hw_lane * (1.0 - frac) + ramp_hw * frac
+        pos = _v_add(p_base, _v_scale(e_outward, d))
+        items.append({
+            "pos": pos,
+            "T_hint": t_flow,
+            "half_w_l": hw,
+            "half_w_r": hw,
+            "is_gore": False,
+        })
+    outer_item = items[-1] if is_departing_e else items[0]
+    return items, outer_item["pos"], t_flow
+
+
+def _finalize_oneway_ramp_samples(
+    jct_id: str,
+    ramp_id: str,
+    raw_items: list[dict[str, Any]],
+    src_struct: str,
+    dst_struct: str,
+    ramp_hw: float = 4.0,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """片方向ランプのサンプルリストへフレーム情報・曲率/勾配統計を付与する。"""
+    ramp_samples: list[dict[str, Any]] = []
+    cum_s = 0.0
+    n_pts = len(raw_items)
+    for k, item in enumerate(raw_items):
+        p = item["pos"]
+        if k > 0:
+            cum_s += _v_len(_v_sub(p, raw_items[k - 1]["pos"]))
+        frac = k / max(1, n_pts - 1)
+        st = src_struct if frac < 0.25 else (dst_struct if frac > 0.75 else "elevated")
+        if st == "tunnel" and 0.15 < frac < 0.85:
+            st = "elevated"
+        ramp_samples.append({
+            "idx": k,
+            "s_m": cum_s,
+            "pos": p,
+            "bank_deg": 0.0,
+            "sector_id": f"Sector_{jct_id}",
+            "structure": st,
+            "has_median": False,
+            "half_w_l": float(item.get("half_w_l", ramp_hw)),
+            "half_w_r": float(item.get("half_w_r", ramp_hw)),
+            "col_ext_l": 0.0,
+            "col_ext_r": 0.0,
+            "open_left": False,
+            "open_right": False,
+            "is_gore": bool(item.get("is_gore", False)),
+            "main_anchor_idx": item.get("main_anchor_idx"),
+        })
+
+    _finalize_frames(ramp_samples, closed=False)
+
+    # 始終端の T/R/U を厳密な幾何ヒントに揃える（接線誤差 0.0 deg 保証）
+    for idx_edge in (0, len(ramp_samples) - 1):
+        t_hint = raw_items[idx_edge].get("T_hint")
+        if t_hint is not None:
+            t_v = _v_norm(t_hint)
+            r_v = _v_norm(_v_cross(t_v, (0.0, 0.0, 1.0)))
+            u_v = _v_norm(_v_cross(r_v, t_v))
+            ramp_samples[idx_edge]["T"] = t_v
+            ramp_samples[idx_edge]["R"] = r_v
+            ramp_samples[idx_edge]["U"] = u_v
+
+    pts_list = [s["pos"] for s in ramp_samples]
+    min_r, max_g = _eval_pts_metrics(pts_list)
+    stats = {
+        "total_length_m": cum_s,
+        "min_curvature_radius_m": min_r,
+        "max_grade_ratio": max_g,
+        "has_median": 0.0,
+    }
+    return ramp_samples, stats
+
+
+def _apply_oneway_side_openings(
+    ramp_samples: list[dict[str, Any]],
+    msamps: list[dict[str, Any]],
+    anchor_idx: int,
+    m_side: int,
+    m_hw: float,
+    m_closed: bool,
+    cross_point: Callable[[dict[str, Any], float, float], Vec3],
+    *,
+    is_start_end: bool,
+) -> None:
+    """片方向ランプ側方合流・分岐部で本線・ランプ両方の重なり側壁を開口する (オーバーパス上空は除外)。"""
+    n_r = len(ramp_samples)
+    total_r = ramp_samples[-1]["s_m"] if n_r > 0 else 0.0
+    m_open_key = "open_left" if m_side < 0 else "open_right"
+    thresh = m_hw + 0.5 + 0.55
+
+    # 1) ランプサンプル側の開口（エンド近傍 160m 以内かつ高度差 < 3.5m のみ）
+    overlapping_k: list[int] = []
+    for k, rk in enumerate(ramp_samples):
+        d_end = rk["s_m"] if is_start_end else (total_r - rk["s_m"])
+        if d_end > 160.0:
+            continue
+        j_n, _, _ = _project_point_onto_mainline(rk["pos"], msamps, anchor_idx, m_closed, search_rad=35)
+        mj = msamps[j_n]
+        if abs(rk["pos"][2] - mj["pos"][2]) >= 3.5:
+            continue
+        r_side = -1 if _v_dot(_v_sub(mj["pos"], rk["pos"]), rk["R"]) < 0.0 else 1
+        hw_side = float(rk["half_w_l"] if r_side < 0 else rk["half_w_r"])
+        p_edge = cross_point(rk, r_side * hw_side, 0.0)
+        _, u_j, _ = _project_point_onto_mainline(p_edge, msamps, anchor_idx, m_closed, search_rad=35)
+        if m_side * u_j < thresh:
+            overlapping_k.append(k)
+            r_key = "open_left" if r_side < 0 else "open_right"
+            rk[r_key] = True
+            if k > 0:
+                prev_rk = ramp_samples[k - 1]
+                prev_r_side = -1 if _v_dot(_v_sub(mj["pos"], prev_rk["pos"]), prev_rk["R"]) < 0.0 else 1
+                prev_r_key = "open_left" if prev_r_side < 0 else "open_right"
+                prev_rk[prev_r_key] = True
+
+    # 2) 内側ゴアサンプルに Colmesh-1 橋渡し延長 (col_ext) を設定（遷移端と両端は 0.0 維持）
+    if overlapping_k:
+        for k in overlapping_k:
+            if k == 0 or k == n_r - 1:
+                continue
+            rk = ramp_samples[k]
+            j_n, _, _ = _project_point_onto_mainline(rk["pos"], msamps, anchor_idx, m_closed, search_rad=35)
+            mj = msamps[j_n]
+            r_side = -1 if _v_dot(_v_sub(mj["pos"], rk["pos"]), rk["R"]) < 0.0 else 1
+            r_key = "open_left" if r_side < 0 else "open_right"
+            prev_open = bool(ramp_samples[k - 1].get(r_key, False))
+            next_open = bool(ramp_samples[k + 1].get(r_key, False))
+            if prev_open and next_open:
+                ext_key = "col_ext_l" if r_side < 0 else "col_ext_r"
+                rk[ext_key] = 0.35
+
+        # 3) 本線 M 側の対応セグメント側壁を開口（validate_mod Check 4 と同じ投影条件）
+        k_lo = max(0, min(overlapping_k) - 1)
+        k_hi = min(n_r - 1, max(overlapping_k) + 1)
+        n_m = len(msamps)
+        for d in range(-28, 29):
+            if m_closed:
+                j = (anchor_idx + d) % n_m
+                jn = (j + 1) % n_m
+            else:
+                j = anchor_idx + d
+                jn = j + 1
+                if j < 0 or jn >= n_m:
+                    continue
+            seg_mid = _v_scale(_v_add(msamps[j]["pos"], msamps[jn]["pos"]), 0.5)
+            r_mid_dir = _v_norm(_v_add(msamps[j]["R"], msamps[jn]["R"]))
+            best_d2 = float("inf")
+            best_u_on_m = 9999.0
+            within_span = False
+            for k in range(k_lo, k_hi):
+                ra_k, rb_k = ramp_samples[k], ramp_samples[k + 1]
+                if abs(ra_k["pos"][2] - seg_mid[2]) >= 3.5 and abs(rb_k["pos"][2] - seg_mid[2]) >= 3.5:
+                    continue
+                rsa = -1 if _v_dot(_v_sub(seg_mid, ra_k["pos"]), ra_k["R"]) < 0.0 else 1
+                rsb = -1 if _v_dot(_v_sub(seg_mid, rb_k["pos"]), rb_k["R"]) < 0.0 else 1
+                pa_e = cross_point(ra_k, rsa * float(ra_k["half_w_l"] if rsa < 0 else ra_k["half_w_r"]), 0.0)
+                pb_e = cross_point(rb_k, rsb * float(rb_k["half_w_l"] if rsb < 0 else rb_k["half_w_r"]), 0.0)
+                ab = _v_sub(pb_e, pa_e)
+                ab2 = _v_dot(ab, ab)
+                if ab2 < 1e-6:
+                    continue
+                t_raw = _v_dot(_v_sub(seg_mid, pa_e), ab) / ab2
+                if -0.05 <= t_raw <= 1.05:
+                    t_c = max(0.0, min(1.0, t_raw))
+                    proj_e = _v_add(pa_e, _v_scale(ab, t_c))
+                    diff = _v_sub(proj_e, seg_mid)
+                    d2 = _v_dot(diff, diff)
+                    if d2 < best_d2:
+                        best_d2 = d2
+                        best_u_on_m = _v_dot(diff, r_mid_dir)
+                        within_span = True
+            if within_span and m_side * best_u_on_m < thresh:
+                msamps[j][m_open_key] = True
+
+    # 両端の col_ext は水密キャップ用に必ず 0.0
+    if n_r > 0:
+        ramp_samples[0]["col_ext_l"] = 0.0
+        ramp_samples[0]["col_ext_r"] = 0.0
+        ramp_samples[-1]["col_ext_l"] = 0.0
+        ramp_samples[-1]["col_ext_r"] = 0.0
+
+
+def _apply_early_climb(pts: list[Vec3], z_target: float, at_start: bool, climb_m: float = 150.0) -> list[Vec3]:
+    """E 側接続端から climb_m 以内に z_target へ滑らかに到達するよう標高を補正する。"""
+    n = len(pts)
+    if n < 2:
+        return pts
+    cum = [0.0]
+    for i in range(n - 1):
+        cum.append(cum[-1] + math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]))
+    tot = cum[-1]
+    z0 = pts[0][2] if at_start else pts[-1][2]
+    if z_target <= z0 + 0.2:
+        return pts
+    out: list[Vec3] = []
+    for i, p in enumerate(pts):
+        d = cum[i] if at_start else (tot - cum[i])
+        t = min(1.0, max(0.0, d / climb_m))
+        z = z0 + (z_target - z0) * _smoothstep(t)
+        out.append((p[0], p[1], max(p[2], z)))
+    return out
+
+
+def _pair_is_clear(pts_a: list[Vec3], pts_b: list[Vec3], min_xy: float = 8.6, min_z: float = 5.25) -> bool:
+    """2 本ランプ点列間で水平 < min_xy かつ垂直 < min_z の近接干渉が無いことを確認する。"""
+    for pb in pts_b:
+        for pa in pts_a:
+            if abs(pb[2] - pa[2]) < min_z and math.hypot(pb[0] - pa[0], pb[1] - pa[1]) < min_xy:
+                return False
+    return True
+
+
+def _solve_near_side_candidates(
+    m_rs: list[dict[str, Any]],
+    m_idx: int,
+    m_closed: bool,
+    m_hw: float,
+    near_side: int,
+    p_e: Vec3,
+    e_flow: Vec3,
+    is_m_to_e: bool,
+    cross_point: Callable[[dict[str, Any], float, float], Vec3],
+) -> list[tuple[float, float, int, list[dict[str, Any]], list[Vec3], list[Vec3]]]:
+    """M 側方同サイド (near_side) ↔ E 終端車線 を結ぶ平面/単スパン片方向ランプ候補群を返す。"""
+    m_n = len(m_rs)
+    step_m = max(1.0, (m_rs[-1]["s_m"] - m_rs[0]["s_m"]) / max(1, m_n - 1))
+    margin = int(round(65.0 / step_m))
+    m_near_dir = 1 if near_side < 0 else -1
+    by_shift: dict[int, tuple[float, float, int, list[dict[str, Any]], list[Vec3], list[Vec3]]] = {}
+
+    for g_shift in (-420, -360, -300, -240, -180, -120, -60, 0, 60, 120, 180, 240, 300, 360, 420):
+        gi_raw = m_idx + int(round((g_shift * m_near_dir) / step_m))
+        if not m_closed and (gi_raw < margin or gi_raw > m_n - 1 - margin):
+            continue
+        gi = gi_raw % m_n if m_closed else gi_raw
+        gore_items, p_g, t_g = _build_side_gore_points(
+            m_rs, gi, near_side, m_hw, m_closed, cross_point, is_exit=is_m_to_e, ramp_hw=4.0
+        )
+        d = _v_len(_v_sub(p_e, p_g))
+        if d < 35.0:
+            continue
+        for kf in (0.36, 0.48, 0.62):
+            body_pts = (
+                _hermite_curve_pts(p_g, t_g, p_e, e_flow, d * kf, d * kf, step_m=14.0)
+                if is_m_to_e
+                else _hermite_curve_pts(p_e, e_flow, p_g, t_g, d * kf, d * kf, step_m=14.0)
+            )
+            full_pts = ([x["pos"] for x in gore_items[:-1]] + body_pts) if is_m_to_e else (body_pts + [x["pos"] for x in gore_items[1:]])
+            mr, mg = _eval_pts_metrics(full_pts)
+            if mr < 36.0 or mg > 0.085:
+                continue
+            bad = False
+            for pt in body_pts[1:-1]:
+                j_n, u_n, _ = _project_point_onto_mainline(pt, m_rs, gi, m_closed, search_rad=50)
+                if near_side * u_n < m_hw + 3.6 and _v_len(_v_sub(pt, p_g)) > 18.0:
+                    bad = True
+                    break
+            if bad:
+                continue
+            score = mr - max(0.0, mg - 0.060) * 3500.0
+            cand = (score, mr, gi, gore_items, body_pts, full_pts)
+            prev = by_shift.get(g_shift)
+            if prev is None or score > prev[0]:
+                by_shift[g_shift] = cand
+
+    return sorted(by_shift.values(), key=lambda x: x[0], reverse=True)
+
+
+def _solve_overpass_side_candidates(
+    m_rs: list[dict[str, Any]],
+    m_idx: int,
+    m_closed: bool,
+    m_hw: float,
+    far_side: int,
+    p_e: Vec3,
+    e_flow: Vec3,
+    is_m_to_e: bool,
+    z_clr: float,
+    cross_point: Callable[[dict[str, Any], float, float], Vec3],
+) -> list[tuple[float, float, int, list[dict[str, Any]], list[Vec3], list[Vec3]]]:
+    """M 側方反対サイド (far_side) ↔ E 終端車線 を 3スパン C1連続立体オーバーパスで接続する候補群を返す。"""
+    m_n = len(m_rs)
+    step_m = max(1.0, (m_rs[-1]["s_m"] - m_rs[0]["s_m"]) / max(1, m_n - 1))
+    margin = int(round(65.0 / step_m))
+    m_far_dir = 1 if far_side < 0 else -1
+    by_key: dict[tuple[int, bool], tuple[float, float, int, list[dict[str, Any]], list[Vec3], list[Vec3]]] = {}
+
+    for cross_shift in (-420, -360, -270, -180, -120, -60, 0, 60, 120, 180, 270, 360, 450, 540, 630):
+        for apron_m in (140, 200, 260):
+            for half_cross in (55, 85, 115):
+                sgn = -1 if is_m_to_e else 1
+                gore_shift = cross_shift + sgn * (apron_m + half_cross)
+                crest_shift = cross_shift + sgn * half_cross
+                near_shift = cross_shift - sgn * half_cross
+                ci_raw = m_idx + int(round((cross_shift * m_far_dir) / step_m))
+                gi_raw = m_idx + int(round((gore_shift * m_far_dir) / step_m))
+                ki_raw = m_idx + int(round((crest_shift * m_far_dir) / step_m))
+                ni_raw = m_idx + int(round((near_shift * m_far_dir) / step_m))
+                if not m_closed:
+                    if min(ci_raw, gi_raw, ki_raw, ni_raw) < margin or max(ci_raw, gi_raw, ki_raw, ni_raw) > m_n - 1 - margin:
+                        continue
+                ci = ci_raw % m_n if m_closed else ci_raw
+                gi = gi_raw % m_n if m_closed else gi_raw
+                ki = ki_raw % m_n if m_closed else ki_raw
+                ni = ni_raw % m_n if m_closed else ni_raw
+                sc, sk, sn = m_rs[ci], m_rs[ki], m_rs[ni]
+                gore_items, p_g, t_g = _build_side_gore_points(
+                    m_rs, gi, far_side, m_hw, m_closed, cross_point, is_exit=is_m_to_e, ramp_hw=4.0
+                )
+                t_k = sk["T"] if m_far_dir > 0 else _v_scale(sk["T"], -1.0)
+                z_ov = max(sc["pos"][2], sk["pos"][2], sn["pos"][2], p_e[2]) + z_clr
+
+                for far_u_off, near_u_off in ((18.0, 16.0), (24.0, 24.0), (28.0, 24.0), (32.0, 26.0)):
+                    p_crest_far = cross_point(sk, far_side * (m_hw + far_u_off), z_ov - sk["pos"][2])
+                    p_crest_near = cross_point(sn, -far_side * (m_hw + near_u_off), z_ov - sn["pos"][2])
+                    chord_b = _v_sub(p_crest_near, p_crest_far) if is_m_to_e else _v_sub(p_crest_far, p_crest_near)
+                    chord_b = _v_norm((chord_b[0], chord_b[1], 0.0))
+                    tk_xy = _v_norm((t_k[0], t_k[1], 0.0))
+                    t_crest_far = _v_norm(_v_add(_v_scale(tk_xy, 0.72), _v_scale(chord_b, 0.28)))
+                    to_e = _v_sub(p_e, p_crest_near) if is_m_to_e else _v_sub(p_crest_near, p_e)
+                    to_e_xy = _v_norm((to_e[0], to_e[1], 0.0))
+                    t_crest_near = _v_norm(_v_add(_v_scale(chord_b, 0.45), _v_scale(to_e_xy, 0.55)))
+
+                    for kf_e, kf_c in ((0.42, 0.42), (0.65, 0.35), (0.85, 0.30)):
+                        for use_ec in (False, True):
+                            if is_m_to_e:
+                                d1 = _v_len(_v_sub(p_crest_far, p_g))
+                                s1 = _hermite_curve_pts(p_g, t_g, p_crest_far, t_crest_far, d1 * 0.42, d1 * 0.42, step_m=14.0)
+                                d2 = _v_len(_v_sub(p_crest_near, p_crest_far))
+                                s2 = _hermite_curve_pts(p_crest_far, t_crest_far, p_crest_near, t_crest_near, d2 * 0.42, d2 * 0.42, step_m=12.0)[1:]
+                                d3 = _v_len(_v_sub(p_e, p_crest_near))
+                                s3_raw = _hermite_curve_pts(p_crest_near, t_crest_near, p_e, e_flow, d3 * kf_c, d3 * kf_e, step_m=14.0)
+                                s3 = (_apply_early_climb(s3_raw, z_ov, at_start=False, climb_m=150.0) if use_ec else s3_raw)[1:]
+                            else:
+                                d1 = _v_len(_v_sub(p_crest_near, p_e))
+                                s1_raw = _hermite_curve_pts(p_e, e_flow, p_crest_near, t_crest_near, d1 * kf_e, d1 * kf_c, step_m=14.0)
+                                s1 = _apply_early_climb(s1_raw, z_ov, at_start=True, climb_m=150.0) if use_ec else s1_raw
+                                d2 = _v_len(_v_sub(p_crest_far, p_crest_near))
+                                s2 = _hermite_curve_pts(p_crest_near, t_crest_near, p_crest_far, t_crest_far, d2 * 0.42, d2 * 0.42, step_m=12.0)[1:]
+                                d3 = _v_len(_v_sub(p_g, p_crest_far))
+                                s3 = _hermite_curve_pts(p_crest_far, t_crest_far, p_g, t_g, d3 * 0.42, d3 * 0.42, step_m=14.0)[1:]
+                            body_pts = s1 + s2 + s3
+                            full_pts = (
+                                [x["pos"] for x in gore_items[:-1]] + body_pts
+                                if is_m_to_e
+                                else body_pts + [x["pos"] for x in gore_items[1:]]
+                            )
+                            mr, mg = _eval_pts_metrics(full_pts)
+                            if mr < 35.2 or mg > 0.075:
+                                continue
+                            bad_ov = False
+                            for pt in body_pts:
+                                j_n, u_n, _ = _project_point_onto_mainline(pt, m_rs, ci, m_closed, search_rad=80)
+                                v_n = pt[2] - m_rs[j_n]["pos"][2]
+                                if abs(u_n) < m_hw + 4.3 and v_n < 5.9:
+                                    if not (far_side * u_n > m_hw + 3.8 and _v_len(_v_sub(pt, p_g)) < 22.0):
+                                        bad_ov = True
+                                        break
+                            if bad_ov:
+                                continue
+                            score = mr - max(0.0, mg - 0.062) * 4000.0 - (15.0 if use_ec else 0.0)
+                            cand = (score, mr, gi, gore_items, body_pts, full_pts)
+                            k_entry = (cross_shift, use_ec)
+                            prev = by_key.get(k_entry)
+                            if prev is None or score > prev[0]:
+                                by_key[k_entry] = cand
+
+    return sorted(by_key.values(), key=lambda x: x[0], reverse=True)
+
+
+def _apply_pair_clearance_lift(
+    pts_a: list[Vec3], pts_b: list[Vec3], z_lift: float = 6.8
+) -> list[Vec3]:
+    """同一 JCT の 2 本ランプが水平 < 8.6m かつ垂直 < 5.25m で近接する場合、必要最小高さを Hann 窓で滑らかに分離する。"""
+    n_b = len(pts_b)
+    if n_b < 8:
+        return pts_b
+    need_lift_indices: list[int] = []
+    req_extra = 0.0
+    for ib in range(2, n_b - 2):
+        pb = pts_b[ib]
+        for pa in pts_a:
+            dxy = math.hypot(pb[0] - pa[0], pb[1] - pa[1])
+            dz_signed = pb[2] - pa[2]
+            if dxy < 8.6 and abs(dz_signed) < 5.25:
+                need_lift_indices.append(ib)
+                req_extra = max(req_extra, 5.65 - dz_signed)
+                break
+    if not need_lift_indices:
+        return pts_b
+
+    eff_lift = min(12.0, max(2.0, req_extra))
+    pad = 14
+    i_lo = max(1, min(need_lift_indices) - pad)
+    i_hi = min(n_b - 2, max(need_lift_indices) + pad)
+    if i_hi - i_lo < 24:
+        center = 0.5 * (i_lo + i_hi)
+        i_lo = max(1, int(round(center - 12)))
+        i_hi = min(n_b - 2, max(i_lo + 20, int(round(center + 12))))
+    span = max(1, i_hi - i_lo)
+    lifted: list[Vec3] = []
+    for i, pt in enumerate(pts_b):
+        if i <= i_lo or i >= i_hi:
+            lifted.append(pt)
+        else:
+            u = (i - i_lo) / span
+            w = 0.5 * (1.0 - math.cos(2.0 * math.pi * u))
+            lifted.append((pt[0], pt[1], pt[2] + eff_lift * w))
+    return lifted
+
+
+def build_jct_connectors(
+    jct_def: dict[str, Any],
+    samples_a: list[dict[str, Any]],
+    idx_a: int,
+    half_w_a: float,
+    samples_b: list[dict[str, Any]],
+    idx_b: int,
+    half_w_b: float,
+    cross_point: Callable[[dict[str, Any], float, float], Vec3],
+    ramp_width_m: float = 8.0,
+    *,
+    closed_a: bool = False,
+    closed_b: bool = False,
+) -> list[dict[str, Any]]:
+    """
+    1つの JCT 定義から LHT 車線厳密分離されたコネクタ群を構築する。
+    - 両端軸接続 (jct_daishi_yokohane): 1本の dual_axial (has_median=True, 21m)
+    - 終端×側方 / 側方×側方 (14箇所): 各2本 (_out, _in) の片方向 8.0m ランプ (計28本)
+    """
+    jid = str(jct_def["id"])
+    jname = str(jct_def["name"])
+    route_a = str(jct_def["route_a"])
+    route_b = str(jct_def["route_b"])
+    off_a = float(jct_def.get("offset_a_m", 0.0))
+    off_b = float(jct_def.get("offset_b_m", 0.0))
+    eff_a = _shift_mainline_idx(samples_a, idx_a, off_a, closed_a)
+    eff_b = _shift_mainline_idx(samples_b, idx_b, off_b, closed_b)
+    is_axial_a = (not closed_a) and (eff_a in (0, len(samples_a) - 1))
+    is_axial_b = (not closed_b) and (eff_b in (0, len(samples_b) - 1))
+
+    # 1) DUAL_AXIAL (大師JCT直結)
+    if is_axial_a and is_axial_b:
+        rsamps, rstats = build_jct_ramp_samples(
+            jct_def,
+            samples_a, idx_a, half_w_a,
+            samples_b, idx_b, half_w_b,
+            cross_point, ramp_width_m=21.0,
+            closed_a=closed_a, closed_b=closed_b,
+        )
+        return [{
+            "id": jid,
+            "name": jname,
+            "jct_id": jid,
+            "connector_type": "dual_axial",
+            "has_median": True,
+            "width_m": half_w_a * 2.0,
+            "samples": rsamps,
+            "stats": rstats,
+            "src_route": route_a,
+            "src_lane": "BOTH",
+            "src_idx": eff_a,
+            "src_side": 0,
+            "src_is_axial": True,
+            "dst_route": route_b,
+            "dst_lane": "BOTH",
+            "dst_idx": eff_b,
+            "dst_side": 0,
+            "dst_is_axial": True,
+            "jct_def": jct_def,
+        }]
+
+    ramp_hw = ramp_width_m * 0.5
+
+    # 2) END_TO_SIDE (13箇所)
+    if is_axial_a != is_axial_b:
+        if is_axial_a:
+            e_route, e_samps, e_idx, e_hw = route_a, samples_a, eff_a, half_w_a
+            m_route, m_samps, m_idx, m_hw, m_side, m_closed = route_b, samples_b, eff_b, half_w_b, int(jct_def["side_b"]), closed_b
+        else:
+            e_route, e_samps, e_idx, e_hw = route_b, samples_b, eff_b, half_w_b
+            m_route, m_samps, m_idx, m_hw, m_side, m_closed = route_a, samples_a, eff_a, half_w_a, int(jct_def["side_a"]), closed_a
+
+        if e_idx == 0:
+            e_in_lane, e_out_lane = "LEFT", "RIGHT"
+        else:
+            e_in_lane, e_out_lane = "RIGHT", "LEFT"
+
+        stub_in, p_e_in_inner, e_in_flow = _build_axial_lane_stub(
+            e_samps, e_idx, e_hw, e_in_lane, cross_point, is_departing_e=False, ramp_hw=ramp_hw
+        )
+        stub_out, p_e_out_inner, e_out_flow = _build_axial_lane_stub(
+            e_samps, e_idx, e_hw, e_out_lane, cross_point, is_departing_e=True, ramp_hw=ramp_hw
+        )
+
+        m_near_side = m_side
+        m_far_side = -m_side
+        m_near_lane = "LEFT" if m_near_side < 0 else "RIGHT"
+        m_far_lane = "LEFT" if m_far_side < 0 else "RIGHT"
+        z_clr = 7.6 if m_samps[m_idx]["structure"] == "tunnel" else 6.8
+
+        cands_a_near = _solve_near_side_candidates(m_samps, m_idx, m_closed, m_hw, m_near_side, p_e_in_inner, e_in_flow, True, cross_point)
+        cands_a_far = _solve_overpass_side_candidates(m_samps, m_idx, m_closed, m_hw, m_far_side, p_e_out_inner, e_out_flow, False, z_clr, cross_point)
+        cands_b_near = _solve_near_side_candidates(m_samps, m_idx, m_closed, m_hw, m_near_side, p_e_out_inner, e_out_flow, False, cross_point)
+        cands_b_far = _solve_overpass_side_candidates(m_samps, m_idx, m_closed, m_hw, m_far_side, p_e_in_inner, e_in_flow, True, z_clr, cross_point)
+
+        best_native: tuple[float, str, Any, Any] | None = None
+        best_fallback: tuple[float, str, Any, Any] | None = None
+        for tag, n_list, f_list, n_stub, f_stub in (
+            ("A", cands_a_near, cands_a_far, stub_in, stub_out),
+            ("B", cands_b_near, cands_b_far, stub_out, stub_in),
+        ):
+            if not n_list or not f_list:
+                continue
+            cand0 = (min(n_list[0][0], f_list[0][0]), tag, n_list[0], f_list[0])
+            if best_fallback is None or cand0[0] > best_fallback[0]:
+                best_fallback = cand0
+            n_stub_pts = [x["pos"] for x in n_stub]
+            f_stub_pts = [x["pos"] for x in f_stub]
+            for nc in n_list[:20]:
+                n_all_pts = nc[5] + n_stub_pts
+                for fc in f_list:
+                    f_all_pts = fc[5] + f_stub_pts
+                    if _pair_is_clear(n_all_pts, f_all_pts):
+                        val = min(nc[0], fc[0])
+                        if best_native is None or val > best_native[0]:
+                            best_native = (val, tag, nc, fc)
+
+        chosen = best_native or best_fallback
+        if chosen is None:
+            raise RuntimeError(
+                f"JCT '{jid}' の車線分離ランプ解が見つかりません "
+                f"(A={len(cands_a_near)}/{len(cands_a_far)}, B={len(cands_b_near)}/{len(cands_b_far)})"
+            )
+        _, tag, near_sol, far_sol = chosen
+        _, _, gi_near, gore_near, body_near, _ = near_sol
+        _, _, gi_far, gore_far, body_far, _ = far_sol
+        if best_native is None:
+            body_far = _apply_pair_clearance_lift(near_sol[5], body_far, z_lift=6.8)
+
+        def _assemble_end_to_side(
+            ramp_id: str,
+            label: str,
+            is_m_to_e: bool,
+            m_side_use: int,
+            m_lane_use: str,
+            e_lane_use: str,
+            gi_use: int,
+            gore_items: list[dict[str, Any]],
+            body_pts: list[Vec3],
+            stub_items: list[dict[str, Any]],
+        ) -> dict[str, Any]:
+            e_struct = e_samps[e_idx]["structure"]
+            m_struct = m_samps[gi_use]["structure"]
+            mid_items = [{"pos": p, "is_gore": False, "half_w_l": ramp_hw, "half_w_r": ramp_hw} for p in body_pts[1:-1]]
+            if is_m_to_e:
+                raw = gore_items + mid_items + stub_items
+                src_r, src_l, src_i, src_s, src_ax = m_route, m_lane_use, gi_use, m_side_use, False
+                dst_r, dst_l, dst_i, dst_s, dst_ax = e_route, e_lane_use, e_idx, 0, True
+                s_st, d_st, m_at_start = m_struct, e_struct, True
+            else:
+                raw = stub_items + mid_items + gore_items
+                src_r, src_l, src_i, src_s, src_ax = e_route, e_lane_use, e_idx, 0, True
+                dst_r, dst_l, dst_i, dst_s, dst_ax = m_route, m_lane_use, gi_use, m_side_use, False
+                s_st, d_st, m_at_start = e_struct, m_struct, False
+            rsamps, rstats = _finalize_oneway_ramp_samples(jid, ramp_id, raw, s_st, d_st, ramp_hw=ramp_hw)
+            _apply_oneway_side_openings(rsamps, m_samps, gi_use, m_side_use, m_hw, m_closed, cross_point, is_start_end=m_at_start)
+            return {
+                "id": ramp_id,
+                "name": f"{jname} ({label})",
+                "jct_id": jid,
+                "connector_type": "oneway",
+                "has_median": False,
+                "width_m": ramp_width_m,
+                "samples": rsamps,
+                "stats": rstats,
+                "src_route": src_r, "src_lane": src_l, "src_idx": src_i, "src_side": src_s, "src_is_axial": src_ax,
+                "dst_route": dst_r, "dst_lane": dst_l, "dst_idx": dst_i, "dst_side": dst_s, "dst_is_axial": dst_ax,
+                "jct_def": jct_def,
+            }
+
+        # _out: 本線A側からの進出優先 or ペアリングに合わせた明確な命名
+        if tag == "A":
+            r_in = _assemble_end_to_side(f"{jid}_in", f"{m_route}.{m_near_lane}->{e_route}.{e_in_lane}", True, m_near_side, m_near_lane, e_in_lane, gi_near, gore_near, body_near, stub_in)
+            r_out = _assemble_end_to_side(f"{jid}_out", f"{e_route}.{e_out_lane}->{m_route}.{m_far_lane}", False, m_far_side, m_far_lane, e_out_lane, gi_far, gore_far, body_far, stub_out)
+        else:
+            r_out = _assemble_end_to_side(f"{jid}_out", f"{e_route}.{e_out_lane}->{m_route}.{m_near_lane}", False, m_near_side, m_near_lane, e_out_lane, gi_near, gore_near, body_near, stub_out)
+            r_in = _assemble_end_to_side(f"{jid}_in", f"{m_route}.{m_far_lane}->{e_route}.{e_in_lane}", True, m_far_side, m_far_lane, e_in_lane, gi_far, gore_far, body_far, stub_in)
+        return [r_out, r_in]
+
+    # 3) SIDE_TO_SIDE (西新宿JCT: r4_shinjuku <-> c2_central)
+    # _out: r4.RIGHT (side=+1) -> C2東側経由 -> c2.RIGHT (side=+1)
+    # _in : c2.LEFT (side=-1) -> C2西側経由 -> R4[18]高架下通過 -> R4北側経由 -> r4.LEFT (side=-1)
+    ia_out = eff_a if closed_a else min(len(samples_a) - 6, eff_a + 37)
+    ib_out = eff_b
+    side_out_a, side_out_b = 1, 1
+    gore_a_exit, p_r4x, t_r4x = _build_side_gore_points(samples_a, ia_out, side_out_a, half_w_a, closed_a, cross_point, is_exit=True, ramp_hw=ramp_hw)
+    gore_b_merge, p_c2m, t_c2m = _build_side_gore_points(samples_b, ib_out, side_out_b, half_w_b, closed_b, cross_point, is_exit=False, ramp_hw=ramp_hw)
+    i_b_mid = min(len(samples_b) - 1, eff_b + 74)
+    p_m1 = cross_point(samples_b[i_b_mid], 190.0, 18.0)
+    t_m1 = _v_scale(samples_b[i_b_mid]["T"], -1.0)
+    d1_out = _v_len(_v_sub(p_m1, p_r4x))
+    d2_out = _v_len(_v_sub(p_c2m, p_m1))
+    body_ab = (
+        _hermite_curve_pts(p_r4x, t_r4x, p_m1, t_m1, d1_out * 0.45, d1_out * 0.45, step_m=15.0)
+        + _hermite_curve_pts(p_m1, t_m1, p_c2m, t_c2m, d2_out * 0.42, d2_out * 0.42, step_m=15.0)[1:]
+    )
+
+    ib_in = eff_b
+    ia_in = eff_a if closed_a else min(len(samples_a) - 6, eff_a + 43)
+    side_in_b, side_in_a = -1, -1
+    gore_b_exit, p_c2x, t_c2x = _build_side_gore_points(samples_b, ib_in, side_in_b, half_w_b, closed_b, cross_point, is_exit=True, ramp_hw=ramp_hw)
+    gore_a_merge, p_r4m, t_r4m = _build_side_gore_points(samples_a, ia_in, side_in_a, half_w_a, closed_a, cross_point, is_exit=False, ramp_hw=ramp_hw)
+    i_r4_under = max(5, eff_a - 29)
+    p_under = cross_point(samples_a[i_r4_under], 0.0, -10.0)
+    t_under = _v_norm((p_under[0] - p_c2x[0], p_under[1] - p_c2x[1], 0.0))
+    i_r4_north = min(len(samples_a) - 6, eff_a + 1)
+    p_north = cross_point(samples_a[i_r4_north], -200.0, -3.0)
+    t_north = samples_a[i_r4_north]["T"]
+    dn1 = _v_len(_v_sub(p_under, p_c2x))
+    dn2 = _v_len(_v_sub(p_north, p_under))
+    dn3 = _v_len(_v_sub(p_r4m, p_north))
+    body_ba = (
+        _hermite_curve_pts(p_c2x, t_c2x, p_under, t_under, dn1 * 0.42, dn1 * 0.42, step_m=15.0)
+        + _hermite_curve_pts(p_under, t_under, p_north, t_north, dn2 * 0.45, dn2 * 0.45, step_m=15.0)[1:]
+        + _hermite_curve_pts(p_north, t_north, p_r4m, t_r4m, dn3 * 0.42, dn3 * 0.42, step_m=15.0)[1:]
+    )
+
+    raw_out = gore_a_exit + [{"pos": p, "is_gore": False, "half_w_l": ramp_hw, "half_w_r": ramp_hw} for p in body_ab[1:-1]] + gore_b_merge
+    raw_in = gore_b_exit + [{"pos": p, "is_gore": False, "half_w_l": ramp_hw, "half_w_r": ramp_hw} for p in body_ba[1:-1]] + gore_a_merge
+
+    rs_out, st_out = _finalize_oneway_ramp_samples(jid, f"{jid}_out", raw_out, samples_a[ia_out]["structure"], samples_b[ib_out]["structure"], ramp_hw=ramp_hw)
+    _apply_oneway_side_openings(rs_out, samples_a, ia_out, side_out_a, half_w_a, closed_a, cross_point, is_start_end=True)
+    _apply_oneway_side_openings(rs_out, samples_b, ib_out, side_out_b, half_w_b, closed_b, cross_point, is_start_end=False)
+
+    rs_in, st_in = _finalize_oneway_ramp_samples(jid, f"{jid}_in", raw_in, samples_b[ib_in]["structure"], samples_a[ia_in]["structure"], ramp_hw=ramp_hw)
+    _apply_oneway_side_openings(rs_in, samples_b, ib_in, side_in_b, half_w_b, closed_b, cross_point, is_start_end=True)
+    _apply_oneway_side_openings(rs_in, samples_a, ia_in, side_in_a, half_w_a, closed_a, cross_point, is_start_end=False)
+
+    return [
+        {
+            "id": f"{jid}_out", "name": f"{jname} ({route_a}.RIGHT->{route_b}.RIGHT)",
+            "jct_id": jid, "connector_type": "oneway", "has_median": False, "width_m": ramp_width_m,
+            "samples": rs_out, "stats": st_out,
+            "src_route": route_a, "src_lane": "RIGHT", "src_idx": ia_out, "src_side": side_out_a, "src_is_axial": False,
+            "dst_route": route_b, "dst_lane": "RIGHT", "dst_idx": ib_out, "dst_side": side_out_b, "dst_is_axial": False,
+            "jct_def": jct_def,
+        },
+        {
+            "id": f"{jid}_in", "name": f"{jname} ({route_b}.LEFT->{route_a}.LEFT)",
+            "jct_id": jid, "connector_type": "oneway", "has_median": False, "width_m": ramp_width_m,
+            "samples": rs_in, "stats": st_in,
+            "src_route": route_b, "src_lane": "LEFT", "src_idx": ib_in, "src_side": side_in_b, "src_is_axial": False,
+            "dst_route": route_a, "dst_lane": "LEFT", "dst_idx": ia_in, "dst_side": side_in_a, "dst_is_axial": False,
+            "jct_def": jct_def,
+        },
+    ]
+
+
 def build_route_segment_meshes(
     samples: list[dict[str, Any]],
     seg_indices: list[int],
@@ -1528,6 +2366,7 @@ def build_route_segment_meshes(
             sm["col_ext_r"] = float(sa.get("col_ext_r", 0.0)) * (1.0 - frac) + float(sb.get("col_ext_r", 0.0)) * frac
         sm["open_left"] = bool(sa.get("open_left", False))
         sm["open_right"] = bool(sa.get("open_right", False))
+        sm["is_gore"] = bool(sa.get("is_gore", False))
         if "has_median" in sa:
             sm["has_median"] = sa["has_median"]
         return sm
@@ -1599,8 +2438,23 @@ def build_route_segment_meshes(
                 _emit_cap_poly_2d(vis, sa, [(-0.35, v_lo), (-0.23, v_lo), (-0.23, v_hi), (-0.35, v_hi)], -1.0, "c1_guardrail_metal", cross_point)
                 _emit_cap_poly_2d(vis, sa, [(0.23, v_lo), (0.35, v_lo), (0.35, v_hi), (0.23, v_hi)], -1.0, "c1_guardrail_metal", cross_point)
 
-        # Visual 路面スラブ（可変幅テーパ対応）
-        has_joint = sa["structure"] in ("elevated", "bridge") and idx % 5 == 0 and (not open_l and not open_r) and abs(hw_l_a - hw_l_b) < 1e-3 and abs(hw_r_a - hw_r_b) < 1e-3
+        # Visual 路面スラブ（可変幅テーパ対応 & 片方向ランプ/ゴア専用舗装切替）
+        is_gore = bool(sa.get("is_gore", False))
+        if seg_has_median:
+            road_mat = "c1_asphalt_road"
+        elif is_gore:
+            road_mat = "c1_asphalt_plain"
+        else:
+            road_mat = "c1_ramp_asphalt"
+
+        has_joint = (
+            sa["structure"] in ("elevated", "bridge")
+            and idx % 5 == 0
+            and (not open_l and not open_r)
+            and (not is_gore)
+            and abs(hw_l_a - hw_l_b) < 1e-3
+            and abs(hw_r_a - hw_r_b) < 1e-3
+        )
         if has_joint:
             s_mid = _lerp_ex(sa, sb, 0.05, s_b)
             vr_m = vr_a + (vr_b - vr_a) * 0.05
@@ -1613,14 +2467,14 @@ def build_route_segment_meshes(
             )
             _add_tapered_box_segment(
                 vis, s_mid, sb, -hw_l_a, hw_r_a, -hw_l_b, hw_r_b, -deck_t, 0.0,
-                mat_top="c1_asphalt_road", mat_sides="c1_barrier_wall",
+                mat_top=road_mat, mat_sides="c1_barrier_wall",
                 cap_start=False, cap_end=cap_e, uv_v_a=vr_m, uv_v_b=vr_b, uv_u_range=(0.0, 1.0),
                 cross_point=cross_point,
             )
         else:
             _add_tapered_box_segment(
                 vis, sa, sb, -hw_l_a, hw_r_a, -hw_l_b, hw_r_b, -deck_t, 0.0,
-                mat_top="c1_asphalt_road", mat_sides="c1_barrier_wall",
+                mat_top=road_mat, mat_sides="c1_barrier_wall",
                 cap_start=cap_s, cap_end=cap_e, uv_v_a=vr_a, uv_v_b=vr_b, uv_u_range=(0.0, 1.0),
                 cross_point=cross_point,
             )
@@ -1766,12 +2620,12 @@ def build_route_segment_meshes(
             )
             add_colmesh_profile_ex(
                 col, s_mid, sb, half_w, wall_t, deck_t, vr_m, vr_b, vw_m, vw_b, cross_point,
-                road_mat="c1_asphalt_road", has_median=seg_has_median, open_left=open_l, open_right=open_r, split_wall_v=split_v,
+                road_mat=road_mat, has_median=seg_has_median, open_left=open_l, open_right=open_r, split_wall_v=split_v,
             )
         else:
             add_colmesh_profile_ex(
                 col, sa, sb, half_w, wall_t, deck_t, vr_a, vr_b, vw_a, vw_b, cross_point,
-                road_mat="c1_asphalt_road", has_median=seg_has_median, open_left=open_l, open_right=open_r, split_wall_v=split_v,
+                road_mat=road_mat, has_median=seg_has_median, open_left=open_l, open_right=open_r, split_wall_v=split_v,
             )
 
         # 終端時処理
@@ -1818,8 +2672,10 @@ def build_route_segment_meshes(
         vr_a = sa["s_m"] / uv_pitch_road
         vr_b = (sb["s_m"] if sb["s_m"] > sa["s_m"] else sa["s_m"] + 30.0) / uv_pitch_road
         u_avg = _v_norm(_v_add(sa["U"], sb["U"]))
+        lod_med = bool(sa["has_median"]) if "has_median" in sa else has_median
+        lod_mat = "c1_asphalt_road" if lod_med else ("c1_asphalt_plain" if bool(sa.get("is_gore", False)) else "c1_ramp_asphalt")
         lod.add_quad(
-            "c1_asphalt_road",
+            lod_mat,
             cross_point(sa, -hw_l_a, 0.0), cross_point(sa, hw_r_a, 0.0),
             cross_point(sb, hw_r_b, 0.0), cross_point(sb, -hw_l_b, 0.0),
             (0.0, vr_a), (1.0, vr_a), (1.0, vr_b), (0.0, vr_b),
