@@ -866,11 +866,30 @@ def build_sector_meshes(
                 split_v = wh_prev
 
         if has_joint and not open_l and not open_r:
+            s_j1 = lerp_sample(sa, sb, 0.02, s_b)
+            s_j2 = lerp_sample(sa, sb, 0.04, s_b)
+            vw_j1 = vw_a + (vw_b - vw_a) * 0.02
+            vw_j2 = vw_a + (vw_b - vw_a) * 0.04
             network_builder.add_colmesh_profile_ex(
-                col, sa, s_mid,
+                col, sa, s_j1,
                 half_w, wall_t, deck_t,
-                0.0, 1.0, vw_a, vw_m, cross_point,
-                road_mat="c1_expansion_joint", has_median=True, open_left=open_l, open_right=open_r, split_wall_v=split_v,
+                0.0, 0.30, vw_a, vw_j1, cross_point,
+                road_mat="c1_expansion_joint", has_median=True, open_left=open_l, open_right=open_r,
+                split_wall_v=split_v, road_v_a=0.0, road_v_b=-0.024,
+            )
+            network_builder.add_colmesh_profile_ex(
+                col, s_j1, s_j2,
+                half_w, wall_t, deck_t,
+                0.30, 0.65, vw_j1, vw_j2, cross_point,
+                road_mat="c1_expansion_joint", has_median=True, open_left=open_l, open_right=open_r,
+                split_wall_v=split_v, road_v_a=-0.024, road_v_b=0.016,
+            )
+            network_builder.add_colmesh_profile_ex(
+                col, s_j2, s_mid,
+                half_w, wall_t, deck_t,
+                0.65, 1.0, vw_j2, vw_m, cross_point,
+                road_mat="c1_expansion_joint", has_median=True, open_left=open_l, open_right=open_r,
+                split_wall_v=split_v, road_v_a=0.016, road_v_b=0.0,
             )
             network_builder.add_colmesh_profile_ex(
                 col, s_mid, sb,
@@ -1590,6 +1609,24 @@ def generate_level_files(
         "c1_tokyo_ground": make_pbr_mat(
             "c1_tokyo_ground", "ASPHALT", [1, 1, 1, 1], 0.92, 0.0,
             base_map="/levels/c1_loop_jp/art/textures/c1_tokyo_ground_d.png",
+            emissive_map="/levels/c1_loop_jp/art/textures/c1_tokyo_ground_e.png",
+            emissive_factor=[0.55, 0.48, 0.36],
+        ),
+        "c1_orbis_warn": make_pbr_mat(
+            "c1_orbis_warn", "METAL", [1, 1, 1, 1], 0.35, 0.1,
+            base_map="/levels/c1_loop_jp/art/textures/c1_orbis_warn_d.png",
+            emissive_map="/levels/c1_loop_jp/art/textures/c1_orbis_warn_d.png",
+            emissive_factor=[0.18, 0.18, 0.18],
+        ),
+        "c1_orbis_lens": make_pbr_mat(
+            "c1_orbis_lens", "METAL", [1, 1, 1, 1], 0.18, 0.25,
+            base_map="/levels/c1_loop_jp/art/textures/c1_orbis_lens_d.png",
+            emissive_map="/levels/c1_loop_jp/art/textures/c1_orbis_lens_d.png",
+            emissive_factor=[0.28, 0.04, 0.04],
+        ),
+        "c1_warehouse": make_pbr_mat(
+            "c1_warehouse", "METAL", [1, 1, 1, 1], 0.62, 0.35,
+            base_map="/levels/c1_loop_jp/art/textures/c1_warehouse_d.png",
         ),
     }
     write_json(LEVEL_DIR / "main.materials.json", materials_json)
@@ -1610,15 +1647,15 @@ def generate_level_files(
     }
     write_json(LEVEL_DIR / "groundModels" / "c1_guardrail.json", ground_models_json)
 
-    # 1c) groundModels/c1_expansion_joint.json (橋梁伸縮継手の走行感・音用物理モデル)
+    # 1c) groundModels/c1_expansion_joint.json (橋梁伸縮継手のFFB振動・走行感用物理モデル)
     expansion_joint_gm = {
         "C1_EXPANSION_JOINT": {
-            "staticFrictionCoefficient": 0.88,
-            "slidingFrictionCoefficient": 0.62,
+            "staticFrictionCoefficient": 0.80,
+            "slidingFrictionCoefficient": 0.56,
             "hydrodynamicFriction": 0,
             "stribeckVelocity": 3.5,
             "strength": 1,
-            "roughnessCoefficient": 0.22,
+            "roughnessCoefficient": 0.48,
             "defaultDepth": 0,
             "collisiontype": "RUMBLE_STRIP",
             "skidMarks": False,
@@ -1761,8 +1798,8 @@ def generate_level_files(
                 "desc": "Tokyo Shutoko C1 Loop - BeamNG JP Community",
                 "levelName": "c1_loop_jp",
                 "nearClip": 0.1,
-                "visibleDistance": 4500,
-                "visibleDistanceTeleport": 4500,
+                "visibleDistance": 5500,
+                "visibleDistanceTeleport": 5500,
                 "decalBias": 0.0015,
                 "fogColor": [0.55, 0.62, 0.72, 1],
                 "fogDensity": 0.00022,
@@ -1810,6 +1847,7 @@ def generate_level_files(
         float(data["origin"]["lon"]),
         latlon_to_local_xy,
         deterministic_uuid,
+        avoid_pts_2d=all_road_pts_2d,
     )
     write_ndjson(
         mg_dir / "Environment" / "items.level.json",
@@ -2069,6 +2107,143 @@ def generate_level_files(
                 })
                 total_scenery["lights"] += 1
         write_ndjson(mg_dir / "Sectors" / pgroup / "items.level.json", pa_objs)
+
+    # 首都高LHシステム オービス (15箇所: ガントリー + 250m手前予告看板 + 赤外線ストロボ + BeamNGTrigger)
+    orbis_specs: list[tuple[str, str, int, str, float]] = [
+        ("orbis_01_c1_ginza_out", "c1", 210, "LEFT", 16.667),
+        ("orbis_02_c1_takebashi_out", "c1", 1180, "LEFT", 16.667),
+        ("orbis_03_c1_shiba_in", "c1", 560, "RIGHT", 16.667),
+        ("orbis_04_c1_edobashi_in", "c1", 1360, "RIGHT", 16.667),
+        ("orbis_05_wangan_oi_w", "b_wangan", 620, "LEFT", 22.222),
+        ("orbis_06_wangan_tunnel_w", "b_wangan", 1160, "LEFT", 22.222),
+        ("orbis_07_wangan_tatsumi_e", "b_wangan", 200, "RIGHT", 22.222),
+        ("orbis_08_wangan_daikoku_e", "b_wangan", 1950, "RIGHT", 22.222),
+        ("orbis_09_haneda_south", "r1_haneda", 260, "LEFT", 16.667),
+        ("orbis_10_haneda_north", "r1_haneda", 700, "RIGHT", 16.667),
+        ("orbis_11_yokohane_south", "k1_k3_yokohane_kariba", 260, "LEFT", 16.667),
+        ("orbis_12_yokohane_north", "k1_k3_yokohane_kariba", 840, "RIGHT", 16.667),
+        ("orbis_13_c2_yamate_n", "c2_central", 1040, "LEFT", 16.667),
+        ("orbis_14_c2_yamate_s", "c2_central", 1720, "RIGHT", 16.667),
+        ("orbis_15_shinjuku_in", "r4_shinjuku", 190, "LEFT", 16.667),
+    ]
+    rt_orbis_map: dict[str, tuple[list[dict[str, Any]], float, bool]] = {
+        "c1": (samples, float(data["road_profile"]["total_width_m"]) * 0.5, True),
+    }
+    if extra_routes:
+        for rt in extra_routes:
+            rt_orbis_map[rt["id"]] = (rt["samples"], float(rt["width_m"]) * 0.5, False)
+
+    ogroup = "Sector_Orbis"
+    sectors_group_items.append({
+        "name": ogroup,
+        "class": "SimGroup",
+        "persistentId": deterministic_uuid(f"group:{ogroup}"),
+        "__parent": "Sectors",
+    })
+    orbis_objs: list[dict[str, Any]] = []
+    for oid, rid, base_idx, lane, lim_mps in orbis_specs:
+        rs, hw, is_cl = rt_orbis_map[rid]
+        n_rs = len(rs)
+        gi = base_idx % n_rs if is_cl else max(30, min(n_rs - 30, base_idx))
+        sg = rs[gi]
+        dir_sgn = 1 if lane == "LEFT" else -1
+        # c1_orbis_gantry は cx=-5.15 に外柱を持つため、LEFT(u<0) / RIGHT(u>0) 外縁 (-/+hw) に外柱が一致するよう配置する
+        u_gantry = -dir_sgn * (hw - 5.15)
+        u_trig = -dir_sgn * (hw * 0.50)
+        gpos = cross_point(sg, u_gantry, 0.0)
+        r_g = sg["R"] if lane == "LEFT" else v_scale(sg["R"], -1.0)
+        t_g = sg["T"] if lane == "LEFT" else v_scale(sg["T"], -1.0)
+        u_g = sg["U"]
+        rot_g = [
+            round(r_g[0], 6), round(r_g[1], 6), round(r_g[2], 6),
+            round(t_g[0], 6), round(t_g[1], 6), round(t_g[2], 6),
+            round(u_g[0], 6), round(u_g[1], 6), round(u_g[2], 6),
+        ]
+        orbis_objs.append({
+            "name": f"{oid}_gantry",
+            "class": "TSStatic",
+            "persistentId": deterministic_uuid(f"prop:orbis_gantry:{oid}"),
+            "__parent": ogroup,
+            "position": [round(gpos[0], 4), round(gpos[1], 4), round(gpos[2], 4)],
+            "rotationMatrix": rot_g,
+            "scale": [1, 1, 1],
+            "shapeName": "/levels/c1_loop_jp/art/shapes/props/c1_orbis_gantry.dae",
+            "collisionType": "None",
+            "decalType": "None",
+        })
+
+        # 250m 手前の上流路肩に予告看板を設置
+        step_m = 10.0 if is_cl else 15.0
+        w_shift = int(round(250.0 / step_m)) * dir_sgn
+        wi = (gi - w_shift) % n_rs if is_cl else max(1, min(n_rs - 2, gi - w_shift))
+        sw = rs[wi]
+        wpos = cross_point(sw, -dir_sgn * (hw + 0.35), 0.25)
+        r_w = sw["R"] if lane == "LEFT" else v_scale(sw["R"], -1.0)
+        t_w = sw["T"] if lane == "LEFT" else v_scale(sw["T"], -1.0)
+        u_w = sw["U"]
+        orbis_objs.append({
+            "name": f"{oid}_warn",
+            "class": "TSStatic",
+            "persistentId": deterministic_uuid(f"prop:orbis_warn:{oid}"),
+            "__parent": ogroup,
+            "position": [round(wpos[0], 4), round(wpos[1], 4), round(wpos[2], 4)],
+            "rotationMatrix": [
+                round(r_w[0], 6), round(r_w[1], 6), round(r_w[2], 6),
+                round(t_w[0], 6), round(t_w[1], 6), round(t_w[2], 6),
+                round(u_w[0], 6), round(u_w[1], 6), round(u_w[2], 6),
+            ],
+            "scale": [1, 1, 1],
+            "shapeName": "/levels/c1_loop_jp/art/shapes/props/c1_orbis_warn_sign.dae",
+            "collisionType": "None",
+            "decalType": "None",
+        })
+
+        # 赤色赤外線ストロボフラッシュ PointLight (通常時消灯、超過時 speedTraps.lua が 0.1s 点灯)
+        flash_name = f"{oid}_flash"
+        fpos = cross_point(sg, u_gantry, 5.2)
+        orbis_objs.append({
+            "name": flash_name,
+            "class": "PointLight",
+            "persistentId": deterministic_uuid(f"light:orbis:{oid}"),
+            "__parent": ogroup,
+            "position": [round(fpos[0], 4), round(fpos[1], 4), round(fpos[2], 4)],
+            "rotationMatrix": [1, 0, 0, 0, 1, 0, 0, 0, 1],
+            "color": [1.0, 0.06, 0.02, 1.0],
+            "brightness": 14.0,
+            "radius": 65.0,
+            "castShadows": False,
+            "isEnabled": False,
+            "priority": 1,
+            "flareType": "BNG_Sunflare_3",
+            "flareScale": 14.0,
+        })
+
+        # BeamNGTrigger (ローカル +Y = flow_T, ガントリー 12m 手前で速度判定)
+        t_idx = (gi - dir_sgn) % n_rs if is_cl else max(1, min(n_rs - 2, gi - dir_sgn))
+        st = rs[t_idx]
+        tpos = cross_point(st, u_trig, 1.5)
+        r_t = st["R"] if lane == "LEFT" else v_scale(st["R"], -1.0)
+        t_t = st["T"] if lane == "LEFT" else v_scale(st["T"], -1.0)
+        u_t = st["U"]
+        orbis_objs.append({
+            "name": f"{oid}_trigger",
+            "class": "BeamNGTrigger",
+            "persistentId": deterministic_uuid(f"trig:orbis:{oid}"),
+            "__parent": ogroup,
+            "position": [round(tpos[0], 4), round(tpos[1], 4), round(tpos[2], 4)],
+            "rotationMatrix": [
+                round(r_t[0], 6), round(r_t[1], 6), round(r_t[2], 6),
+                round(t_t[0], 6), round(t_t[1], 6), round(t_t[2], 6),
+                round(u_t[0], 6), round(u_t[1], 6), round(u_t[2], 6),
+            ],
+            "scale": [round(hw * 0.48, 2), 6.0, 4.5],
+            "luaFunction": "onBeamNGTrigger",
+            "speedTrapType": "speed",
+            "speedLimit": lim_mps,
+            "speedLimitTolerance": 8.333,
+            "speedTrapLightName": flash_name,
+        })
+    write_ndjson(mg_dir / "Sectors" / ogroup / "items.level.json", orbis_objs)
 
     write_ndjson(mg_dir / "Sectors" / "items.level.json", sectors_group_items)
     print(
@@ -2381,9 +2556,9 @@ def main() -> int:
             f"  + 路線 {rid:24s}: {rlen/1000.0:5.2f} km ({len(rsamps):4d} pts), "
             f"minR={r_stats['min_curvature_radius_m']:6.1f}m, maxG={r_stats['max_grade_ratio']*100:4.2f}%"
         )
-        # 約130セグメントごとにチャンク分割して Colmesh-1 <= 8,000 tris を確実に維持
+        # 約110セグメントごとにチャンク分割して3Dジョイント込みでも Colmesh-1 <= 8,000 tris を維持
         n_segs_total = len(rsamps) - 1
-        chunk_size = 130
+        chunk_size = 110
         chunks: list[tuple[str, list[int]]] = []
         chunk_num = 1
         for start_i in range(0, n_segs_total, chunk_size):

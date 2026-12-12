@@ -866,7 +866,97 @@
         ],
         "roughnessFactor": 0.92,
         "metallicFactor": 0.0,
-        "baseColorMap": "/levels/c1_loop_jp/art/textures/c1_tokyo_ground_d.png"
+        "baseColorMap": "/levels/c1_loop_jp/art/textures/c1_tokyo_ground_d.png",
+        "emissiveMap": "/levels/c1_loop_jp/art/textures/c1_tokyo_ground_e.png",
+        "emissiveFactor": [
+          0.55,
+          0.48,
+          0.36
+        ]
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "c1_orbis_warn": {
+    "name": "c1_orbis_warn",
+    "mapTo": "c1_orbis_warn",
+    "class": "Material",
+    "persistentId": "b316c435-0692-5735-87da-abd46624a0d7",
+    "version": 1.5,
+    "groundType": "METAL",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "roughnessFactor": 0.35,
+        "metallicFactor": 0.1,
+        "baseColorMap": "/levels/c1_loop_jp/art/textures/c1_orbis_warn_d.png",
+        "emissiveMap": "/levels/c1_loop_jp/art/textures/c1_orbis_warn_d.png",
+        "emissiveFactor": [
+          0.18,
+          0.18,
+          0.18
+        ]
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "c1_orbis_lens": {
+    "name": "c1_orbis_lens",
+    "mapTo": "c1_orbis_lens",
+    "class": "Material",
+    "persistentId": "05050a28-4112-56cf-aa4d-f3011b06c5f0",
+    "version": 1.5,
+    "groundType": "METAL",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "roughnessFactor": 0.18,
+        "metallicFactor": 0.25,
+        "baseColorMap": "/levels/c1_loop_jp/art/textures/c1_orbis_lens_d.png",
+        "emissiveMap": "/levels/c1_loop_jp/art/textures/c1_orbis_lens_d.png",
+        "emissiveFactor": [
+          0.28,
+          0.04,
+          0.04
+        ]
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "c1_warehouse": {
+    "name": "c1_warehouse",
+    "mapTo": "c1_warehouse",
+    "class": "Material",
+    "persistentId": "577ac51b-cba2-57fe-b806-7b2155df981d",
+    "version": 1.5,
+    "groundType": "METAL",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "roughnessFactor": 0.62,
+        "metallicFactor": 0.35,
+        "baseColorMap": "/levels/c1_loop_jp/art/textures/c1_warehouse_d.png"
       },
       {},
       {},

@@ -225,3 +225,42 @@ Phase 4 実機テストおよびスクリーンショット検証により、以
    - 格納ファイル **`261`**、サイズ **`30.084 MB`**（`30,805.6 KB` / 目標200MB以下）、古い `.cdae` キャッシュ **`119` ファイル** を自動削除し `D:\BeamNG.drive\current\mods\beamng_jp_c1_loop.zip` へデプロイ完了。
 
 
+
+
+---
+
+## 2026-12-11: 合流ゴア穴塞ぎ・背景強化・ジョイントFFB段差・オービス15基実装 & 検証 (PASS=14, WARN=0, FAIL=0)
+
+ユーザーからの4件のフィードバック（合流部の穴、背景の寂しさ、ジョイント通過時のハンコンFFB振動、オービス追加）に対応しました。
+
+### 変更内容と修正意図
+
+1. **合流・分岐ゴア部の床/壁穴塞ぎ ([tools/network_builder.py](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/tools/network_builder.py), [tools/generate_c1_greybox.py](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/tools/generate_c1_greybox.py))**
+   - **背景**: 一方通行ランプ (`oneway`) が本線側壁を開口した箇所で、本線外縁とランプ床外縁の間に最大 `0.54m..1.95m` の隙間が生じていた。
+   - **実装**: `_apply_oneway_side_openings` で記録した開口区間をもとに、新規ヘルパー `_add_gore_bridge_aprons` を `build_route_segment_meshes` 末尾に組み込み、本線外縁を跨ぐ水密エプロン箱 (`v = -0.60..-0.004m`, `c1_asphalt_plain`) とゼブラクッション/ブルノーズ (`c1_chevron_sign` / `c1_col_wall`) を Visual・`Colmesh-1` 両方へ生成。
+   - **溶接拡張**: `add_colmesh_profile_ex` に `road_v_a` / `road_v_b` と4高さ `add_strip` を導入し、段差付きジョイント接続でも `odd_edges == 0` の完全水密を維持。
+
+2. **背景・ランドマーク・夜景強化 ([tools/scenery_builder.py](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/tools/scenery_builder.py), [tools/generate_c1_greybox.py](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/tools/generate_c1_greybox.py))**
+   - **新規テクスチャ/プロップ**: `c1_tokyo_ground_e.png`（地表面夜景グリッド発光）、`c1_warehouse_d.png`、`c1_skytree_tower.dae`、`c1_landmark_yokohama.dae`、`c1_ferris_wheel.dae`、`c1_port_crane.dae`、`c1_cargo_ship.dae`、`c1_warehouse_bay.dae`、`c1_street_tree.dae` をクリーンルーム手続き生成。
+   - **景観配置**: `40m` 道路非侵入グリッド判定のもとで都市スカイライン群（新宿・丸の内・汐留/六本木・品川・みなとみらい・お台場）、埠頭クレーン・倉庫群・東京湾/横浜港コンテナ船・羽田ターミナル群を配置。沿道ビル密度も強化し、`theLevelInfo` の `visibleDistance` / `visibleDistanceTeleport` を `5500` へ引き上げ（全背景物は `collisionType="None"`）。
+
+3. **エキスパンションジョイント FFB 物理段差 ([tools/network_builder.py](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/tools/network_builder.py), [tools/generate_c1_greybox.py](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/tools/generate_c1_greybox.py))**
+   - **実装**: ジョイント帯の `Colmesh-1` を 3分割の 3D 物理段差（`0.000m -> -0.024m -> +0.016m -> 0.000m`）に変更し、`groundModels/c1_expansion_joint.json` の `C1_EXPANSION_JOINT.roughnessCoefficient` を `0.48`（`staticFrictionCoefficient=0.80`, `slidingFrictionCoefficient=0.56`）へ設定。`Colmesh-1` ポリゴン予算 (`<= 8,000 tris`) 内に収めるため拡張路線チャンク長を `130 -> 110` へ調整。
+
+4. **首都高オービス15基実装 ([tools/scenery_builder.py](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/tools/scenery_builder.py), [tools/generate_c1_greybox.py](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/tools/generate_c1_greybox.py))**
+   - **実装**: `Sector_Orbis` SimGroup に15箇所（C1/湾岸/横羽/1号羽田/4号新宿等）の門型オービス (`c1_orbis_gantry.dae`)、250m上流の警告看板 (`c1_orbis_warn_sign.dae`, `c1_orbis_warn_d.png`)、初期消灯の赤色発光 `PointLight`、および BeamNG 標準 `gameplay/speedTraps.lua` 対応の `BeamNGTrigger` (`speedTrapType="speed"`, `luaFunction="onBeamNGTrigger"`, `speedLimitTolerance=8.333`) を配置。
+
+5. **自動検証拡充・再生成・ZIPデプロイ ([tools/validate_mod.py](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/tools/validate_mod.py), [tools/build_mod_zip.py](file:///d:/Antigravity_Workspace/Development/BeamNG_JP/C1/tools/build_mod_zip.py))**
+   - `check_merge_gore_watertightness`, `check_expansion_joint_ffb`, `check_orbis_speedtraps`, `check_enriched_background` の4項目を追加。
+
+### 検証結果
+- **生成 (`python tools/generate_c1_greybox.py`)**: 正常終了（総延長 約 `160.93 km`、沿道ビル `8,020`、環境オブジェクト `191`、AI `7,104 Waypoints` / `64 map.json segments`）。
+- **品質検証 (`python tools/validate_mod.py`)**: **`PASS=14, WARN=0, FAIL=0`**
+  - 合流・分岐ゴアエプロン水密性: 30側方箇所・384点検証・最大隙間 `0.014m <= 0.15m`
+  - エキスパンションジョイント FFB 物理段差検証: 4ファイル検査・`roughness=0.48`・最大振幅 `22.2mm`
+  - 首都高オービス: `15基` (`BeamNGTrigger` / `PointLight` / 門型 / 予告看板)
+  - 背景ランドマーク・湾岸群・夜景強化: `Skytree=1, ランドマークT=1, 観覧車=3, クレーン=25, コンテナ船=11, 倉庫=1019, 街路樹=695`
+  - 道路セクター `.dae = 124`, 景観プロップ `.dae = 31`, PNG `= 43`, シーンオブジェクト `= 23,307` (`TSStatic=14,912`)
+- **パッケージング & デプロイ (`python tools/build_mod_zip.py --deploy "D:\BeamNG.drive\current\mods"`)**:
+  - 出力: `dist/beamng_jp_c1_loop.zip` (`298 ファイル`, `32.257 MB` / `33030.7 KB`)
+  - 古い `.cdae` キャッシュ (`133 ファイル`) を削除し、`D:\BeamNG.drive\current\mods\beamng_jp_c1_loop.zip` へ反映完了。

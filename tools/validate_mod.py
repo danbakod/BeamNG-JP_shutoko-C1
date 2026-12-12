@@ -1653,6 +1653,429 @@ def check_pa_and_garages(
     rep.ok(f"5大PA + 初台ICガレージ ({len(expected_pas)}箇所・専用PAマテリアル・建物・SpawnSphere) 検証 OK")
 
 
+def _dist_pt_to_seg_2d(
+    px: float,
+    py: float,
+    ax: float,
+    ay: float,
+    bx: float,
+    by: float,
+) -> float:
+    dx = bx - ax
+    dy = by - ay
+    d2 = dx * dx + dy * dy
+    if d2 <= 1e-12:
+        return math.hypot(px - ax, py - ay)
+    t = ((px - ax) * dx + (py - ay) * dy) / d2
+    t = max(0.0, min(1.0, t))
+    return math.hypot(px - (ax + dx * t), py - (ay + dy * t))
+
+
+def _dist_pt_to_tri_2d(
+    px: float,
+    py: float,
+    tri: tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]],
+) -> float:
+    a, b, c = tri
+    if _pt_in_tri_2d(px, py, (a[0], a[1]), (b[0], b[1]), (c[0], c[1])):
+        return 0.0
+    return min(
+        _dist_pt_to_seg_2d(px, py, a[0], a[1], b[0], b[1]),
+        _dist_pt_to_seg_2d(px, py, b[0], b[1], c[0], c[1]),
+        _dist_pt_to_seg_2d(px, py, c[0], c[1], a[0], a[1]),
+    )
+
+
+def _is_floor_tri(
+    tri: tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]],
+) -> bool:
+    a, b, c = tri
+    ux, uy, uz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+    vx, vy, vz = c[0] - a[0], c[1] - a[1], c[2] - a[2]
+    nx = uy * vz - uz * vy
+    ny = uz * vx - ux * vz
+    nz = ux * vy - uy * vx
+    area2 = math.sqrt(nx * nx + ny * ny + nz * nz)
+    if area2 <= 1e-8:
+        return False
+    return abs(nz) / area2 >= 0.45
+
+
+def check_merge_gore_watertightness(rep: ValidationReport) -> None:
+    """側方合流・分岐ゴア部で本線外壁開口区間の床面(Visual/Colmesh-1)に穴がないか検証する。"""
+    c1_path = DATA_DIR / "c1_centerline.json"
+    net_path = DATA_DIR / "shutoko_network.json"
+    if not c1_path.is_file() or not net_path.is_file():
+        return
+
+    try:
+        import generate_c1_greybox as g_mod
+        import network_builder as nb
+    except Exception as exc:
+        rep.err(f"合流ゴア検証のモジュール読込失敗: {exc}")
+        return
+
+    data = json.loads(c1_path.read_text(encoding="utf-8"))
+    net_data = json.loads(net_path.read_text(encoding="utf-8"))
+    origin_lat = float(net_data["origin"]["lat"])
+    origin_lon = float(net_data["origin"]["lon"])
+    elev_offset = float(net_data["origin"].get("elevation_offset_m", 0.0))
+    data["origin"] = net_data["origin"]
+
+    c1_samples, c1_cp_map, _ = g_mod.build_resampled_loop(data)
+    route_lookup: dict[str, dict[str, Any]] = {
+        "c1": {
+            "id": "c1",
+            "samples": c1_samples,
+            "cp_map": c1_cp_map,
+            "width_m": float(data["road_profile"]["total_width_m"]),
+            "closed": True,
+        }
+    }
+    for rt_def in net_data.get("routes", []):
+        rid = str(rt_def["id"])
+        rsamps, r_cp, _ = nb.build_open_route_samples(
+            rt_def,
+            origin_lat,
+            origin_lon,
+            elev_offset,
+            g_mod.latlon_to_local_xy,
+            g_mod.centripetal_catmull_rom,
+        )
+        route_lookup[rid] = {
+            "id": rid,
+            "width_m": float(rt_def["width_m"]),
+            "samples": rsamps,
+            "cp_map": r_cp,
+            "closed": False,
+        }
+
+    connectors_info: list[dict[str, Any]] = []
+    for jdef in net_data.get("jct_connections", []):
+        ra = route_lookup[jdef["route_a"]]
+        rb = route_lookup[jdef["route_b"]]
+        ia = ra["cp_map"][jdef["cp_a"]]
+        ib = rb["cp_map"][jdef["cp_b"]]
+        conns = nb.build_jct_connectors(
+            jdef,
+            ra["samples"],
+            ia,
+            ra["width_m"] * 0.5,
+            rb["samples"],
+            ib,
+            rb["width_m"] * 0.5,
+            g_mod.cross_point,
+            ramp_width_m=8.0,
+            closed_a=bool(ra["closed"]),
+            closed_b=bool(rb["closed"]),
+        )
+        connectors_info.extend(conns)
+    sectors_dir = LEVEL_DIR / "art" / "shapes" / "sectors"
+
+    side_gore_ends = 0
+    checked_probes = 0
+    max_gap_all = 0.0
+    uncovered_errors: list[str] = []
+
+    for conn in connectors_info:
+        if conn.get("connector_type") != "oneway":
+            continue
+        cid = str(conn["id"])
+        dae_path = sectors_dir / f"{cid}.dae"
+        if not dae_path.is_file():
+            continue
+        geom_tris, vis_gids, col_gids, _ = _parse_dae_mesh_triangles(dae_path)
+        vis_floor_tris = [
+            t
+            for gid in vis_gids
+            for tris in geom_tris.get(gid, {}).values()
+            for t in tris
+            if _is_floor_tri(t)
+        ]
+        col_floor_tris = [
+            t
+            for gid in col_gids
+            for tris in geom_tris.get(gid, {}).values()
+            for t in tris
+            if _is_floor_tri(t)
+        ]
+
+        rsamps = conn["samples"]
+        rt_src = route_lookup[conn["src_route"]]
+        rt_dst = route_lookup[conn["dst_route"]]
+
+        for is_ax, msamps, m_idx, m_side, m_hw, m_closed in (
+            (bool(conn["src_is_axial"]), rt_src["samples"], int(conn["src_idx"]), int(conn["src_side"]), rt_src["width_m"] * 0.5, bool(rt_src["closed"])),
+            (bool(conn["dst_is_axial"]), rt_dst["samples"], int(conn["dst_idx"]), int(conn["dst_side"]), rt_dst["width_m"] * 0.5, bool(rt_dst["closed"])),
+        ):
+            if is_ax:
+                continue
+            side_gore_ends += 1
+            m_open_key = "open_left" if m_side < 0 else "open_right"
+            n_m = len(msamps)
+            for d in range(-28, 29):
+                if m_closed:
+                    j = (m_idx + d) % n_m
+                    jn = (j + 1) % n_m
+                else:
+                    j = m_idx + d
+                    jn = j + 1
+                    if j < 0 or jn >= n_m:
+                        continue
+                if not bool(msamps[j].get(m_open_key, False)):
+                    continue
+
+                # 隣接JCTの開口ではなくこのコネクタが受け持つ区間のみ検査する
+                p_a = g_mod.cross_point(msamps[j], m_side * m_hw, 0.0)
+                p_b = g_mod.cross_point(msamps[jn], m_side * m_hw, 0.0)
+                mid_x = 0.5 * (p_a[0] + p_b[0])
+                mid_y = 0.5 * (p_a[1] + p_b[1])
+                mid_z = 0.5 * (p_a[2] + p_b[2])
+                min_ramp_d2 = float("inf")
+                for rk in rsamps:
+                    if abs(rk["pos"][2] - mid_z) > 3.5:
+                        continue
+                    dx = rk["pos"][0] - mid_x
+                    dy = rk["pos"][1] - mid_y
+                    d2 = dx * dx + dy * dy
+                    if d2 < min_ramp_d2:
+                        min_ramp_d2 = d2
+                if min_ramp_d2 > 14.0 * 14.0:
+                    continue
+
+                for tf in (0.1, 0.5, 0.9):
+                    px = p_a[0] + (p_b[0] - p_a[0]) * tf
+                    py = p_a[1] + (p_b[1] - p_a[1]) * tf
+                    pz = p_a[2] + (p_b[2] - p_a[2]) * tf
+                    checked_probes += 1
+
+                    for label, ftris in (("Visual", vis_floor_tris), ("Colmesh-1", col_floor_tris)):
+                        best_d = 999.0
+                        for tri in ftris:
+                            tz = (tri[0][2] + tri[1][2] + tri[2][2]) / 3.0
+                            if abs(tz - pz) > 0.45:
+                                continue
+                            dist2d = _dist_pt_to_tri_2d(px, py, tri)
+                            if dist2d < best_d:
+                                best_d = dist2d
+                                if best_d <= 0.02:
+                                    break
+                        if best_d > max_gap_all:
+                            max_gap_all = best_d
+                        if best_d > 0.15 and len(uncovered_errors) < 12:
+                            uncovered_errors.append(
+                                f"{cid} j={j} tf={tf:.1f} {label} gap={best_d:.2f}m"
+                            )
+
+    if side_gore_ends == 0 or checked_probes == 0:
+        rep.err("合流ゴア水密検証で検査対象の側方合流・分岐区間が検出されませんでした")
+    elif uncovered_errors:
+        rep.err(
+            f"合流ゴア部で路面エプロンの隙間 (>0.15m) が検出されました (max={max_gap_all:.2f}m): "
+            + ", ".join(uncovered_errors[:5])
+        )
+    else:
+        rep.ok(
+            f"合流・分岐ゴアエプロン水密性 検証 OK ({side_gore_ends}側方箇所・{checked_probes}点検証・最大隙間 {max_gap_all:.3f}m <= 0.15m)"
+        )
+
+
+def check_expansion_joint_ffb(rep: ValidationReport) -> None:
+    """伸縮装置(エキスパンションジョイント)の 3D 物理段差および groundModel 粗さを検証する。"""
+    gm_path = LEVEL_DIR / "groundModels" / "c1_expansion_joint.json"
+    if not gm_path.is_file():
+        rep.err(f"groundModel が見つかりません: {gm_path.relative_to(ROOT_DIR)}")
+        return
+    try:
+        gm_data = json.loads(gm_path.read_text(encoding="utf-8"))
+        ej = gm_data.get("C1_EXPANSION_JOINT", {})
+        rough = float(ej.get("roughnessCoefficient", 0.0))
+    except Exception as exc:
+        rep.err(f"c1_expansion_joint.json の解析に失敗しました: {exc}")
+        return
+    if rough < 0.40:
+        rep.err(f"C1_EXPANSION_JOINT.roughnessCoefficient が小さすぎます ({rough} < 0.40)")
+        return
+
+    sectors_dir = LEVEL_DIR / "art" / "shapes" / "sectors"
+    candidates = [
+        sectors_dir / "sector_01_edobashi.dae",
+        sectors_dir / "sector_03_hamasakibashi.dae",
+        sectors_dir / "b_wangan_s01.dae",
+        sectors_dir / "k5_daikoku_s01.dae",
+    ]
+    checked_files = 0
+    max_step_seen = 0.0
+    for dae_path in candidates:
+        if not dae_path.is_file():
+            continue
+        geom_tris, _, col_gids, _ = _parse_dae_mesh_triangles(dae_path)
+        joint_tris = [
+            t
+            for gid in col_gids
+            for mat_sym, tris in geom_tris.get(gid, {}).items()
+            if "expansion_joint" in mat_sym.lower()
+            for t in tris
+        ]
+        if not joint_tris:
+            continue
+        checked_files += 1
+        # 先頭ジョイント帯の近傍頂点 (2.5m 以内) で路面勾配直線からの最大垂直偏差を計測
+        ref = joint_tris[0][0]
+        cluster_pts = [
+            v
+            for tri in joint_tris
+            for v in tri
+            if math.hypot(v[0] - ref[0], v[1] - ref[1]) <= 2.5 and abs(v[2] - ref[2]) <= 1.0
+        ]
+        if len(cluster_pts) < 4:
+            rep.err(f"{dae_path.name} の Colmesh-1 ジョイント帯頂点が不足しています")
+            continue
+        cx = sum(p[0] for p in cluster_pts) / len(cluster_pts)
+        cy = sum(p[1] for p in cluster_pts) / len(cluster_pts)
+        cz = sum(p[2] for p in cluster_pts) / len(cluster_pts)
+        # クラスタ主軸方向の端点間線形勾配に対する Z 偏差を算出
+        sxx = sum((p[0] - cx) ** 2 for p in cluster_pts)
+        syy = sum((p[1] - cy) ** 2 for p in cluster_pts)
+        sxy = sum((p[0] - cx) * (p[1] - cy) for p in cluster_pts)
+        # ジョイントは幅方向 (10m超) と進行方向 (約1.0~1.5m) があるが、短軸側の高低差がステップとなる。
+        # 幅方向に沿ってほぼ等高なため、最小Z・最大Zと平均Zの差、または同一側方座標近傍の高低差を評価する。
+        end_pts = [p for p in cluster_pts if math.hypot(p[0] - ref[0], p[1] - ref[1]) <= 1.6]
+        zs = [p[2] for p in end_pts]
+        local_relief = (max(zs) - min(zs)) if zs else 0.0
+        # 勾配分を引いても最低 0.012m の凹凸が残るか確認 (単一ジョイント長 ~1.2m で 0.040m 差あり)
+        xs = [p[0] for p in end_pts]
+        ys = [p[1] for p in end_pts]
+        if len(zs) >= 3:
+            # 平均平面からの残差 (単純 Z 最小最大と併せて判定)
+            mean_z = sum(zs) / len(zs)
+            dev_from_mean = max(abs(z - mean_z) for z in zs)
+            if dev_from_mean > max_step_seen:
+                max_step_seen = dev_from_mean
+            if local_relief < 0.015 or dev_from_mean < 0.008:
+                rep.err(
+                    f"{dae_path.name} の Colmesh-1 ジョイントに十分な 3D 段差がありません (relief={local_relief:.4f}m, dev={dev_from_mean:.4f}m)"
+                )
+
+    if checked_files == 0:
+        rep.err("Colmesh-1 に c1_expansion_joint 段差を持つ高架セクターが検証できませんでした")
+    else:
+        rep.ok(
+            f"エキスパンションジョイント FFB 物理段差検証 OK ({checked_files}ファイル検査・roughness={rough:.2f}・最大振幅 {max_step_seen * 1000:.1f}mm)"
+        )
+
+
+def check_orbis_speedtraps(
+    rep: ValidationReport,
+    all_objects: dict[str, tuple[dict[str, Any], Path]],
+) -> None:
+    """首都高オービス (BeamNGTrigger speedTrap + 発光PointLight + 門型機/予告看板) を検証する。"""
+    shapes_dir = LEVEL_DIR / "art" / "shapes" / "props"
+    triggers: list[tuple[str, dict[str, Any]]] = []
+    gantries: list[str] = []
+    warns: list[str] = []
+
+    for name, (obj, _) in all_objects.items():
+        cls = obj.get("class")
+        if cls == "BeamNGTrigger" and obj.get("speedTrapType") == "speed":
+            triggers.append((name, obj))
+        elif cls == "TSStatic":
+            shape = str(obj.get("shapeName", "")).replace("\\", "/")
+            if shape.endswith("/c1_orbis_gantry.dae"):
+                gantries.append(name)
+                if obj.get("collisionType") != "None":
+                    rep.err(f"オービス門型 '{name}' の collisionType が 'None' ではありません")
+            elif shape.endswith("/c1_orbis_warn_sign.dae"):
+                warns.append(name)
+                if obj.get("collisionType") != "None":
+                    rep.err(f"オービス予告看板 '{name}' の collisionType が 'None' ではありません")
+
+    for prop_name in ("c1_orbis_gantry.dae", "c1_orbis_warn_sign.dae"):
+        if not (shapes_dir / prop_name).is_file():
+            rep.err(f"オービスプロップが見つかりません: props/{prop_name}")
+
+    for tname, tobj in triggers:
+        if tobj.get("luaFunction") != "onBeamNGTrigger":
+            rep.err(f"オービス '{tname}' の luaFunction が 'onBeamNGTrigger' ではありません")
+        if float(tobj.get("speedLimit", 0.0)) <= 0.0:
+            rep.err(f"オービス '{tname}' の speedLimit が正の値ではありません")
+        light_name = str(tobj.get("speedTrapLightName", ""))
+        if not light_name or light_name not in all_objects:
+            rep.err(f"オービス '{tname}' が参照するフラッシュ '{light_name}' が存在しません")
+        else:
+            lobj, _ = all_objects[light_name]
+            if lobj.get("class") != "PointLight":
+                rep.err(f"オービス '{tname}' のフラッシュ '{light_name}' が PointLight ではありません")
+            if lobj.get("isEnabled", True) is not False:
+                rep.err(f"オービス '{tname}' のフラッシュ '{light_name}' の初期状態 isEnabled が False ではありません")
+
+    if len(triggers) < 15 or len(gantries) < 15 or len(warns) < 15:
+        rep.err(
+            f"オービス配置数が不足しています (trigger={len(triggers)}, gantry={len(gantries)}, warn={len(warns)} < 15)"
+        )
+    else:
+        rep.ok(
+            f"首都高オービス (BeamNGTrigger/PointLight/門型/予告看板) 検証 OK ({len(triggers)}基)"
+        )
+
+
+def check_enriched_background(
+    rep: ValidationReport,
+    all_objects: dict[str, tuple[dict[str, Any], Path]],
+) -> None:
+    """強化された東京・横浜ランドマーク、湾岸コンテナ船・クレーン・夜景エミッシブ・樹木配置を検証する。"""
+    tex_dir = LEVEL_DIR / "art" / "textures"
+    for tex_name in (
+        "c1_tokyo_ground_e.png",
+        "c1_orbis_warn_d.png",
+        "c1_orbis_lens_d.png",
+        "c1_warehouse_d.png",
+    ):
+        if not (tex_dir / tex_name).is_file():
+            rep.err(f"新規背景・オービス用テクスチャが存在しません: {tex_name}")
+
+    counts = {
+        "c1_skytree_tower.dae": 0,
+        "c1_landmark_yokohama.dae": 0,
+        "c1_ferris_wheel.dae": 0,
+        "c1_port_crane.dae": 0,
+        "c1_cargo_ship.dae": 0,
+        "c1_warehouse_bay.dae": 0,
+        "c1_street_tree.dae": 0,
+    }
+    for name, (obj, _) in all_objects.items():
+        if obj.get("class") != "TSStatic":
+            continue
+        shape = str(obj.get("shapeName", "")).replace("\\", "/")
+        fname = shape.rsplit("/", 1)[-1]
+        if fname in counts:
+            counts[fname] += 1
+            if obj.get("collisionType") != "None":
+                rep.err(f"背景ランドマーク/プロップ '{name}' の collisionType が 'None' ではありません")
+
+    mins = {
+        "c1_skytree_tower.dae": 1,
+        "c1_landmark_yokohama.dae": 1,
+        "c1_ferris_wheel.dae": 3,
+        "c1_port_crane.dae": 20,
+        "c1_cargo_ship.dae": 10,
+        "c1_warehouse_bay.dae": 1,
+    }
+    bg_ok = True
+    for fname, req_min in mins.items():
+        if counts[fname] < req_min:
+            rep.err(f"背景ランドマーク/プロップ '{fname}' の配置数が不足しています ({counts[fname]} < {req_min})")
+            bg_ok = False
+
+    if bg_ok:
+        rep.ok(
+            "背景ランドマーク・湾岸群・夜景強化 検証 OK "
+            f"(Skytree={counts['c1_skytree_tower.dae']}, ランドマークT={counts['c1_landmark_yokohama.dae']}, "
+            f"観覧車={counts['c1_ferris_wheel.dae']}, クレーン={counts['c1_port_crane.dae']}, "
+            f"コンテナ船={counts['c1_cargo_ship.dae']}, 倉庫={counts['c1_warehouse_bay.dae']}, 街路樹={counts['c1_street_tree.dae']})"
+        )
+
+
 def main() -> int:
     rep = ValidationReport()
     check_required_files(rep)
@@ -1662,6 +2085,10 @@ def main() -> int:
     check_collada_files(rep, mats, all_objects)
     check_textures_and_forbidden_files(rep)
     check_network_jct_integrity(rep, all_objects)
+    check_merge_gore_watertightness(rep)
+    check_expansion_joint_ffb(rep)
+    check_orbis_speedtraps(rep, all_objects)
+    check_enriched_background(rep, all_objects)
     check_long_bridges(rep, all_objects)
     check_pa_and_garages(rep, info, all_objects, mats)
 

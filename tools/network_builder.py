@@ -1130,10 +1130,12 @@ def add_colmesh_profile_ex(
     open_left: bool = False,
     open_right: bool = False,
     split_wall_v: float | None = None,
+    road_v_a: float = 0.0,
+    road_v_b: float = 0.0,
 ) -> None:
     """
     壁開口 (open_left / open_right)、可変幅 (half_w_l / half_w_r)、
-    トンネル屋根保持開口、および中央分離帯有無 (has_median) に対応した
+    トンネル屋根保持開口、路面縦断高低 (road_v_a/b)、および中央分離帯有無 (has_median) に対応した
     水密マニフォールド Colmesh-1 断面を生成する。
     """
     col_in_l_a, col_in_r_a, col_out_l_a, col_out_r_a, _, struct_type = _sample_profile_params(
@@ -1152,16 +1154,20 @@ def add_colmesh_profile_ex(
     u_avg = _v_norm(_v_add(sa["U"], sb["U"]))
 
     def add_strip(
-        u0_a: float, v0: float, u1_a: float, v1: float,
+        u0_a: float, v0_a: float, u1_a: float, v1_a: float,
         u0_b: float, u1_b: float,
         mat: str, exp_n: Vec3,
         uu0: float, uu1: float, vv0: float, vv1: float,
+        v0_b: float | None = None,
+        v1_b: float | None = None,
     ) -> None:
-        pa0 = cross_point(sa, u0_a, v0)
-        pa1 = cross_point(sa, u1_a, v1)
-        pb1 = cross_point(sb, u1_b, v1)
-        pb0 = cross_point(sb, u0_b, v0)
-        # テーパ壁の場合は実法線を採用して向き整合性を確保
+        vb0 = v0_a if v0_b is None else v0_b
+        vb1 = v1_a if v1_b is None else v1_b
+        pa0 = cross_point(sa, u0_a, v0_a)
+        pa1 = cross_point(sa, u1_a, v1_a)
+        pb1 = cross_point(sb, u1_b, vb1)
+        pb0 = cross_point(sb, u0_b, vb0)
+        # テーパ壁・段差路面の場合は実法線を採用して向き整合性を確保
         raw_n = _v_cross(_v_sub(pa1, pa0), _v_sub(pb1, pa0))
         if _v_len(raw_n) > 1e-9:
             eff_n = _v_norm(raw_n) if _v_dot(raw_n, exp_n) >= 0.0 else _v_norm(_v_scale(raw_n, -1.0))
@@ -1174,14 +1180,15 @@ def add_colmesh_profile_ex(
         )
 
     # 上面（中央分離帯あり/なし）
+    rva, rvb = road_v_a, road_v_b
     if has_median:
-        add_strip(-col_in_l_a, 0.0, -col_med_half, 0.0, -col_in_l_b, -col_med_half, road_mat, u_avg, 0.0, 0.5, uv_vr_a, uv_vr_b)
-        add_strip(-col_med_half, 0.0, -col_med_half, col_med_h, -col_med_half, -col_med_half, "c1_col_wall", _v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
+        add_strip(-col_in_l_a, rva, -col_med_half, rva, -col_in_l_b, -col_med_half, road_mat, u_avg, 0.0, 0.5, uv_vr_a, uv_vr_b, rvb, rvb)
+        add_strip(-col_med_half, rva, -col_med_half, col_med_h, -col_med_half, -col_med_half, "c1_col_wall", _v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b, rvb, col_med_h)
         add_strip(-col_med_half, col_med_h, col_med_half, col_med_h, -col_med_half, col_med_half, "c1_col_wall", u_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
-        add_strip(col_med_half, col_med_h, col_med_half, 0.0, col_med_half, col_med_half, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
-        add_strip(col_med_half, 0.0, col_in_r_a, 0.0, col_med_half, col_in_r_b, road_mat, u_avg, 0.5, 1.0, uv_vr_a, uv_vr_b)
+        add_strip(col_med_half, col_med_h, col_med_half, rva, col_med_half, col_med_half, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b, col_med_h, rvb)
+        add_strip(col_med_half, rva, col_in_r_a, rva, col_med_half, col_in_r_b, road_mat, u_avg, 0.5, 1.0, uv_vr_a, uv_vr_b, rvb, rvb)
     else:
-        add_strip(-col_in_l_a, 0.0, col_in_r_a, 0.0, -col_in_l_b, col_in_r_b, road_mat, u_avg, 0.0, 1.0, uv_vr_a, uv_vr_b)
+        add_strip(-col_in_l_a, rva, col_in_r_a, rva, -col_in_l_b, col_in_r_b, road_mat, u_avg, 0.0, 1.0, uv_vr_a, uv_vr_b, rvb, rvb)
 
     if struct_type == "tunnel":
         # 天井上面・天井下面（開口の有無に関わらず常に水密トンネル屋根を保持）
@@ -1194,12 +1201,12 @@ def add_colmesh_profile_ex(
 
         # 右側壁または右開口 (5.2m壁は v=2.8 で分割して elevated 遷移時の T-junction を解消)
         if not open_right:
-            add_strip(col_in_r_a, 0.0, col_in_r_a, 2.8, col_in_r_b, col_in_r_b, "c1_col_wall", _v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
+            add_strip(col_in_r_a, rva, col_in_r_a, 2.8, col_in_r_b, col_in_r_b, "c1_col_wall", _v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b, rvb, 2.8)
             add_strip(col_in_r_a, 2.8, col_in_r_a, 5.2, col_in_r_b, col_in_r_b, "c1_col_wall", _v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
             add_strip(col_out_r_a, 5.2, col_out_r_a, 2.8, col_out_r_b, col_out_r_b, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
             add_strip(col_out_r_a, 2.8, col_out_r_a, -deck_t, col_out_r_b, col_out_r_b, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
         else:
-            add_strip(col_in_r_a, 0.0, col_in_r_a, -deck_t, col_in_r_b, col_in_r_b, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
+            add_strip(col_in_r_a, rva, col_in_r_a, -deck_t, col_in_r_b, col_in_r_b, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b, rvb, -deck_t)
             add_strip(col_out_r_a, 5.2, col_in_r_a, 5.2, col_out_r_b, col_in_r_b, "c1_col_wall", _v_scale(u_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
 
         # 底面は (-col_in_l, -deck_t) と (+col_in_r, -deck_t) で分割し、開口遷移時に T-junction が生じないようにする
@@ -1214,26 +1221,26 @@ def add_colmesh_profile_ex(
             add_strip(-col_out_l_a, -deck_t, -col_out_l_a, 2.8, -col_out_l_b, -col_out_l_b, "c1_col_wall", _v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
             add_strip(-col_out_l_a, 2.8, -col_out_l_a, 5.2, -col_out_l_b, -col_out_l_b, "c1_col_wall", _v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
             add_strip(-col_in_l_a, 5.2, -col_in_l_a, 2.8, -col_in_l_b, -col_in_l_b, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
-            add_strip(-col_in_l_a, 2.8, -col_in_l_a, 0.0, -col_in_l_b, -col_in_l_b, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
+            add_strip(-col_in_l_a, 2.8, -col_in_l_a, rva, -col_in_l_b, -col_in_l_b, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b, 2.8, rvb)
         else:
-            add_strip(-col_in_l_a, -deck_t, -col_in_l_a, 0.0, -col_in_l_b, -col_in_l_b, "c1_col_wall", _v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
+            add_strip(-col_in_l_a, -deck_t, -col_in_l_a, rva, -col_in_l_b, -col_in_l_b, "c1_col_wall", _v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b, -deck_t, rvb)
             add_strip(-col_in_l_a, 5.2, -col_out_l_a, 5.2, -col_in_l_b, -col_out_l_b, "c1_col_wall", _v_scale(u_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
         return
 
     # 非トンネル (elevated / bridge / trench)
     if not open_right:
         if col_wall_h > 2.85:
-            add_strip(col_in_r_a, 0.0, col_in_r_a, 2.8, col_in_r_b, col_in_r_b, "c1_col_wall", _v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
+            add_strip(col_in_r_a, rva, col_in_r_a, 2.8, col_in_r_b, col_in_r_b, "c1_col_wall", _v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b, rvb, 2.8)
             add_strip(col_in_r_a, 2.8, col_in_r_a, col_wall_h, col_in_r_b, col_in_r_b, "c1_col_wall", _v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
             add_strip(col_in_r_a, col_wall_h, col_out_r_a, col_wall_h, col_in_r_b, col_out_r_b, "c1_col_wall", u_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
             add_strip(col_out_r_a, col_wall_h, col_out_r_a, 2.8, col_out_r_b, col_out_r_b, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
             add_strip(col_out_r_a, 2.8, col_out_r_a, -deck_t, col_out_r_b, col_out_r_b, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
         else:
-            add_strip(col_in_r_a, 0.0, col_in_r_a, col_wall_h, col_in_r_b, col_in_r_b, "c1_col_wall", _v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
+            add_strip(col_in_r_a, rva, col_in_r_a, col_wall_h, col_in_r_b, col_in_r_b, "c1_col_wall", _v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b, rvb, col_wall_h)
             add_strip(col_in_r_a, col_wall_h, col_out_r_a, col_wall_h, col_in_r_b, col_out_r_b, "c1_col_wall", u_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
             add_strip(col_out_r_a, col_wall_h, col_out_r_a, -deck_t, col_out_r_b, col_out_r_b, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
     else:
-        add_strip(col_in_r_a, 0.0, col_in_r_a, -deck_t, col_in_r_b, col_in_r_b, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
+        add_strip(col_in_r_a, rva, col_in_r_a, -deck_t, col_in_r_b, col_in_r_b, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b, rvb, -deck_t)
 
     if not open_right:
         add_strip(col_out_r_a, -deck_t, col_in_r_a, -deck_t, col_out_r_b, col_in_r_b, "c1_col_wall", _v_scale(u_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
@@ -1247,13 +1254,13 @@ def add_colmesh_profile_ex(
             add_strip(-col_out_l_a, 2.8, -col_out_l_a, col_wall_h, -col_out_l_b, -col_out_l_b, "c1_col_wall", _v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
             add_strip(-col_out_l_a, col_wall_h, -col_in_l_a, col_wall_h, -col_out_l_b, -col_in_l_b, "c1_col_wall", u_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
             add_strip(-col_in_l_a, col_wall_h, -col_in_l_a, 2.8, -col_in_l_b, -col_in_l_b, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
-            add_strip(-col_in_l_a, 2.8, -col_in_l_a, 0.0, -col_in_l_b, -col_in_l_b, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
+            add_strip(-col_in_l_a, 2.8, -col_in_l_a, rva, -col_in_l_b, -col_in_l_b, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b, 2.8, rvb)
         else:
             add_strip(-col_out_l_a, -deck_t, -col_out_l_a, col_wall_h, -col_out_l_b, -col_out_l_b, "c1_col_wall", _v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
             add_strip(-col_out_l_a, col_wall_h, -col_in_l_a, col_wall_h, -col_out_l_b, -col_in_l_b, "c1_col_wall", u_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
-            add_strip(-col_in_l_a, col_wall_h, -col_in_l_a, 0.0, -col_in_l_b, -col_in_l_b, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b)
+            add_strip(-col_in_l_a, col_wall_h, -col_in_l_a, rva, -col_in_l_b, -col_in_l_b, "c1_col_wall", r_avg, 0.0, 1.0, uv_vw_a, uv_vw_b, col_wall_h, rvb)
     else:
-        add_strip(-col_in_l_a, -deck_t, -col_in_l_a, 0.0, -col_in_l_b, -col_in_l_b, "c1_col_wall", _v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b)
+        add_strip(-col_in_l_a, -deck_t, -col_in_l_a, rva, -col_in_l_b, -col_in_l_b, "c1_col_wall", _v_scale(r_avg, -1.0), 0.0, 1.0, uv_vw_a, uv_vw_b, -deck_t, rvb)
 
 
 def _emit_colmesh_end_cap(
@@ -1747,7 +1754,7 @@ def _apply_oneway_side_openings(
     *,
     is_start_end: bool,
 ) -> None:
-    """片方向ランプ側方合流・分岐部で本線・ランプ両方の重なり側壁を開口する (オーバーパス上空は除外)。"""
+    """片方向ランプ側方合流・分岐部で本線・ランプ両方の重なり側壁を開口し、合流エプロン範囲を記録する (オーバーパス上空は除外)。"""
     n_r = len(ramp_samples)
     total_r = ramp_samples[-1]["s_m"] if n_r > 0 else 0.0
     m_open_key = "open_left" if m_side < 0 else "open_right"
@@ -1778,6 +1785,7 @@ def _apply_oneway_side_openings(
                 prev_rk[prev_r_key] = True
 
     # 2) 内側ゴアサンプルに Colmesh-1 橋渡し延長 (col_ext) を設定（遷移端と両端は 0.0 維持）
+    opened_main_js: list[int] = []
     if overlapping_k:
         for k in overlapping_k:
             if k == 0 or k == n_r - 1:
@@ -1835,6 +1843,18 @@ def _apply_oneway_side_openings(
                         within_span = True
             if within_span and m_side * best_u_on_m < thresh:
                 msamps[j][m_open_key] = True
+                opened_main_js.append(j)
+
+    if opened_main_js and n_r > 0:
+        aprons = ramp_samples[0].setdefault("_gore_aprons", [])
+        aprons.append({
+            "msamps": msamps,
+            "m_closed": m_closed,
+            "m_side": m_side,
+            "m_hw": m_hw,
+            "open_js": opened_main_js,
+            "is_start_end": is_start_end,
+        })
 
     # 両端の col_ext は水密キャップ用に必ず 0.0
     if n_r > 0:
@@ -1842,6 +1862,136 @@ def _apply_oneway_side_openings(
         ramp_samples[0]["col_ext_r"] = 0.0
         ramp_samples[-1]["col_ext_l"] = 0.0
         ramp_samples[-1]["col_ext_r"] = 0.0
+
+
+def _add_gore_bridge_aprons(
+    vis: Any,
+    col: Any,
+    ramp_samples: list[dict[str, Any]],
+    cross_point: Callable[[dict[str, Any], float, float], Vec3],
+) -> None:
+    """合流・分岐ゴア部の開口された本線外縁とランプ内縁の間の隙間を水密エプロン床＆ブルノーズで完全に封鎖する。"""
+    if not ramp_samples:
+        return
+    aprons = ramp_samples[0].get("_gore_aprons") or []
+    if not aprons:
+        return
+
+    n_r = len(ramp_samples)
+    total_r = ramp_samples[-1]["s_m"] if n_r > 0 else 0.0
+    deck_t = 0.6
+
+    def _u_bounds_at(ms: dict[str, Any], m_side: int, m_hw: float, is_start_end: bool) -> tuple[float, float]:
+        p_edge = cross_point(ms, m_side * m_hw, 0.0)
+        best_d2 = float("inf")
+        best_proj: Vec3 | None = None
+        best_k = -1
+        for k in range(n_r - 1):
+            ra, rb = ramp_samples[k], ramp_samples[k + 1]
+            d_end = ra["s_m"] if is_start_end else (total_r - ra["s_m"])
+            if d_end > 175.0:
+                continue
+            pa, pb = ra["pos"], rb["pos"]
+            ab = _v_sub(pb, pa)
+            ab2 = _v_dot(ab, ab)
+            if ab2 < 1e-6:
+                continue
+            t = max(0.0, min(1.0, _v_dot(_v_sub(p_edge, pa), ab) / ab2))
+            proj = _v_add(pa, _v_scale(ab, t))
+            if abs(proj[2] - p_edge[2]) > 3.2:
+                continue
+            diff = _v_sub(proj, p_edge)
+            d2 = diff[0] * diff[0] + diff[1] * diff[1]
+            if d2 < best_d2:
+                best_d2 = d2
+                best_proj = proj
+                best_k = k
+        u_in = m_hw - 0.18
+        if best_proj is None or best_k < 0:
+            return u_in, m_hw + 0.65
+        rk = ramp_samples[best_k]
+        r_far_side = 1 if _v_dot(_v_sub(best_proj, ms["pos"]), rk["R"]) >= 0.0 else -1
+        # 本線横断軸上でのランプ中心位置とランプ遠側壁位置
+        u_rc = _v_dot(_v_sub(best_proj, ms["pos"]), ms["R"]) * m_side
+        far_hw = float(rk["half_w_r"] if r_far_side > 0 else rk["half_w_l"])
+        p_far_wall_in = _v_add(best_proj, _v_scale(rk["R"], r_far_side * max(0.25, far_hw - 0.25)))
+        u_far_limit = _v_dot(_v_sub(p_far_wall_in, ms["pos"]), ms["R"]) * m_side
+        u_out = max(m_hw + 0.62, min(u_far_limit, max(u_rc + 0.70, m_hw + 0.90)))
+        if u_out <= u_in + 0.20:
+            u_out = u_in + 0.75
+        return u_in, u_out
+
+    for ap in aprons:
+        msamps = ap["msamps"]
+        n_m = len(msamps)
+        m_closed = bool(ap["m_closed"])
+        m_side = int(ap["m_side"])
+        m_hw = float(ap["m_hw"])
+        is_start_end = bool(ap["is_start_end"])
+        open_js = ap["open_js"]
+        if not open_js:
+            continue
+
+        # 独立した水密ボックス列を各開口本線セグメント j ごとに配置 (常に両端 cap_start=True, cap_end=True にして奇境界エッジ0保証)
+        for j in open_js:
+            jn = (j + 1) % n_m if m_closed else (j + 1)
+            sa = msamps[j]
+            sb = msamps[jn]
+            ua_in, ua_out = _u_bounds_at(sa, m_side, m_hw, is_start_end)
+            ub_in, ub_out = _u_bounds_at(sb, m_side, m_hw, is_start_end)
+            if m_side < 0:
+                la0, la1 = -ua_out, -ua_in
+                lb0, lb1 = -ub_out, -ub_in
+            else:
+                la0, la1 = ua_in, ua_out
+                lb0, lb1 = ub_in, ub_out
+            va = sa["s_m"] / 16.0
+            vb = (sb["s_m"] if sb["s_m"] > sa["s_m"] else sa["s_m"] + 15.0) / 16.0
+            _add_tapered_box_segment(
+                vis, sa, sb, la0, la1, lb0, lb1, -deck_t, -0.004,
+                mat_top="c1_asphalt_plain", mat_sides="c1_barrier_wall",
+                cap_start=True, cap_end=True, uv_v_a=va, uv_v_b=vb, uv_u_range=(0.0, 1.0),
+                cross_point=cross_point,
+            )
+            _add_tapered_box_segment(
+                col, sa, sb, la0, la1, lb0, lb1, -deck_t, -0.004,
+                mat_top="c1_asphalt_plain", mat_sides="c1_col_wall",
+                cap_start=True, cap_end=True, uv_v_a=va, uv_v_b=vb, uv_u_range=(0.0, 1.0),
+                cross_point=cross_point,
+            )
+
+        # V字分岐終端側の隙間へ安全クッション型ゴア・ブルノーズを設置 (本線車道 u <= m_hw + 0.04 へは一切侵入させない)
+        nose_j = open_js[-1] if ((m_side < 0) == is_start_end) else open_js[0]
+        sa_n = msamps[nose_j]
+        jn_n = (nose_j + 1) % n_m if m_closed else (nose_j + 1)
+        sb_n = msamps[jn_n]
+        u_mid_in, u_mid_out = _u_bounds_at(sb_n if ((m_side < 0) == is_start_end) else sa_n, m_side, m_hw, is_start_end)
+        bn_in = m_hw + 0.06
+        bn_out = min(u_mid_out - 0.05, m_hw + 0.92)
+        if bn_out - bn_in >= 0.30:
+            s_ref = sb_n if ((m_side < 0) == is_start_end) else sa_n
+            t_v = s_ref["T"]
+            dir_v = 1.0 if ((m_side < 0) == is_start_end) else -1.0
+            p0 = _v_sub(s_ref["pos"], _v_scale(t_v, dir_v * 1.4)) if dir_v > 0 else s_ref["pos"]
+            p1 = s_ref["pos"] if dir_v > 0 else _v_add(s_ref["pos"], _v_scale(t_v, 1.4))
+            sa_b = {"pos": p0, "R": s_ref["R"], "T": t_v, "U": s_ref["U"]}
+            sb_b = {"pos": p1, "R": s_ref["R"], "T": t_v, "U": s_ref["U"]}
+            if m_side < 0:
+                u0_b, u1_b = -bn_out, -bn_in
+            else:
+                u0_b, u1_b = bn_in, bn_out
+            _add_tapered_box_segment(
+                vis, sa_b, sb_b, u0_b, u1_b, u0_b, u1_b, 0.0, 1.15,
+                mat_top="c1_chevron_sign", mat_sides="c1_chevron_sign",
+                cap_start=True, cap_end=True, uv_v_a=0.0, uv_v_b=1.0, uv_u_range=(0.0, 1.0),
+                cross_point=cross_point,
+            )
+            _add_tapered_box_segment(
+                col, sa_b, sb_b, u0_b, u1_b, u0_b, u1_b, -0.05, 2.8,
+                mat_top="c1_col_wall", mat_sides="c1_col_wall",
+                cap_start=True, cap_end=True, uv_v_a=0.0, uv_v_b=1.0, uv_u_range=(0.0, 1.0),
+                cross_point=cross_point,
+            )
 
 
 def _apply_early_climb(pts: list[Vec3], z_target: float, at_start: bool, climb_m: float = 150.0) -> list[Vec3]:
@@ -2612,11 +2762,26 @@ def build_route_segment_meshes(
             if wh_here > wh_prev:
                 split_v = wh_prev
 
-        # Colmesh-1
+        # Colmesh-1 (ジョイント帯は FFB 用 3 段物理段差 0.000 -> -0.024 -> +0.016 -> 0.000)
         if has_joint:
+            s_j1 = _lerp_ex(sa, sb, 0.015, s_b)
+            s_j2 = _lerp_ex(sa, sb, 0.032, s_b)
+            vw_j1 = vw_a + (vw_b - vw_a) * 0.015
+            vw_j2 = vw_a + (vw_b - vw_a) * 0.032
             add_colmesh_profile_ex(
-                col, sa, s_mid, half_w, wall_t, deck_t, 0.0, 1.0, vw_a, vw_m, cross_point,
-                road_mat="c1_expansion_joint", has_median=seg_has_median, open_left=open_l, open_right=open_r, split_wall_v=split_v,
+                col, sa, s_j1, half_w, wall_t, deck_t, 0.0, 0.30, vw_a, vw_j1, cross_point,
+                road_mat="c1_expansion_joint", has_median=seg_has_median, open_left=open_l, open_right=open_r,
+                split_wall_v=split_v, road_v_a=0.0, road_v_b=-0.024,
+            )
+            add_colmesh_profile_ex(
+                col, s_j1, s_j2, half_w, wall_t, deck_t, 0.30, 0.65, vw_j1, vw_j2, cross_point,
+                road_mat="c1_expansion_joint", has_median=seg_has_median, open_left=open_l, open_right=open_r,
+                split_wall_v=split_v, road_v_a=-0.024, road_v_b=0.016,
+            )
+            add_colmesh_profile_ex(
+                col, s_j2, s_mid, half_w, wall_t, deck_t, 0.65, 1.0, vw_j2, vw_m, cross_point,
+                road_mat="c1_expansion_joint", has_median=seg_has_median, open_left=open_l, open_right=open_r,
+                split_wall_v=split_v, road_v_a=0.016, road_v_b=0.0,
             )
             add_colmesh_profile_ex(
                 col, s_mid, sb, half_w, wall_t, deck_t, vr_m, vr_b, vw_m, vw_b, cross_point,
@@ -2681,6 +2846,10 @@ def build_route_segment_meshes(
             (0.0, vr_a), (1.0, vr_a), (1.0, vr_b), (0.0, vr_b),
             u_avg,
         )
+
+    # 側方接続ゴアのエプロン床＆ブルノーズ封鎖を追加
+    if not closed and valid_seg_indices and valid_seg_indices[0] == 0 and valid_seg_indices[-1] + 1 == n_all - 1:
+        _add_gore_bridge_aprons(vis, col, samples, cross_point)
 
     return vis, lod, col
 

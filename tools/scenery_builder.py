@@ -819,6 +819,98 @@ def generate_scenery_textures(
             plbuf[idx : idx + 4] = bytes((_clamp8(r), _clamp8(g), _clamp8(b), 255))
     write_png_rgba(tex_dir / "c1_asphalt_plain_d.png", plw, plh, plbuf)
 
+    # 18) 東京・横浜ベースマップ夜間発光マップ (512x512): c1_tokyo_ground_e.png
+    egw, egh = 512, 512
+    egbuf = bytearray(egw * egh * 4)
+    half_span = 25000.0
+    pal_cx, pal_cy = 253.0, 9452.0
+    for y in range(egh):
+        wy = half_span - (y / egh) * (2.0 * half_span)
+        for x in range(egw):
+            wx = -half_span + (x / egw) * (2.0 * half_span)
+            idx = (y * egw + x) * 4
+            coast_x = 1200.0 - 0.55 * wy if wy < 8000.0 else 1800.0 - 0.1 * (wy - 8000.0)
+            in_bay = (wx > 2200.0 and wy < 8200.0) or (wx > coast_x and wy < 4000.0 and wx > -6800.0)
+            in_pal = (pal_cx - 680.0) <= wx <= (pal_cx + 560.0) and (pal_cy - 560.0) <= wy <= (pal_cy + 720.0)
+            if in_bay or in_pal:
+                egbuf[idx : idx + 4] = bytes((0, 0, 0, 255))
+            else:
+                h = _hash_u32(x, y, 509)
+                grid_ave = abs(wx % 320.0) < 16.0 or abs(wy % 320.0) < 16.0
+                city_dot = (h % 7) == 0
+                d_core = math.hypot(wx - 400.0, wy - 8600.0)
+                density = 1.0 if d_core < 7500.0 else 0.55
+                if grid_ave:
+                    val = int(175 * density)
+                    egbuf[idx : idx + 4] = bytes((val, int(val * 0.86), int(val * 0.60), 255))
+                elif city_dot:
+                    val = int((60 + (h % 95)) * density)
+                    egbuf[idx : idx + 4] = bytes((val, int(val * 0.88), int(val * 0.68), 255))
+                else:
+                    egbuf[idx : idx + 4] = bytes((10, 10, 14, 255))
+    write_png_rgba(tex_dir / "c1_tokyo_ground_e.png", egw, egh, egbuf)
+
+    # 19) オービス予告警告看板 (256x256): c1_orbis_warn_d.png
+    ow, oh = 256, 256
+    obuf = bytearray(ow * oh * 4)
+    for y in range(oh):
+        for x in range(ow):
+            idx = (y * ow + x) * 4
+            outer_b = x < 8 or x >= ow - 8 or y < 8 or y >= oh - 8
+            red_b = (8 <= x < 18 or ow - 18 <= x < ow - 8 or 8 <= y < 18 or oh - 18 <= y < oh - 8)
+            # カメラピクト (上半分) + 太赤帯・黒帯文字風バー (下半分)
+            cam_body = 76 <= x <= 162 and 52 <= y <= 112
+            cam_lens = ((x - 168) ** 2 + (y - 82) ** 2) <= 18 * 18
+            lens_inner = ((x - 168) ** 2 + (y - 82) ** 2) <= 9 * 9
+            red_band = 24 <= x <= 231 and 136 <= y <= 166
+            txt1 = 36 <= x <= 220 and 182 <= y <= 202
+            txt2 = 52 <= x <= 204 and 212 <= y <= 228
+            if outer_b or txt1 or txt2:
+                obuf[idx : idx + 4] = bytes((24, 26, 30, 255))
+            elif red_b or red_band or lens_inner:
+                obuf[idx : idx + 4] = bytes((216, 32, 32, 255))
+            elif cam_body or cam_lens:
+                obuf[idx : idx + 4] = bytes((38, 42, 48, 255))
+            else:
+                obuf[idx : idx + 4] = bytes((242, 242, 240, 255))
+    write_png_rgba(tex_dir / "c1_orbis_warn_d.png", ow, oh, obuf)
+
+    # 20) オービス LHシステム 赤外線レンズ部 (128x128): c1_orbis_lens_d.png
+    lw, lh = 128, 128
+    lbuf = bytearray(lw * lh * 4)
+    for y in range(lh):
+        for x in range(lw):
+            idx = (y * lw + x) * 4
+            dx, dy = x - 64, y - 64
+            d2 = dx * dx + dy * dy
+            if d2 <= 36 * 36:
+                lbuf[idx : idx + 4] = bytes((180, 20, 24, 255))
+            elif d2 <= 46 * 46:
+                lbuf[idx : idx + 4] = bytes((48, 22, 24, 255))
+            else:
+                lbuf[idx : idx + 4] = bytes((28, 30, 34, 255))
+    write_png_rgba(tex_dir / "c1_orbis_lens_d.png", lw, lh, lbuf)
+
+    # 21) 湾岸大型物流倉庫外壁 (256x256): c1_warehouse_d.png
+    ww, wh = 256, 256
+    wbuf = bytearray(ww * wh * 4)
+    for y in range(wh):
+        for x in range(ww):
+            idx = (y * ww + x) * 4
+            n = (_hash_u32(x, y, 613) % 9) - 4
+            rib = 6 if (x % 16) < 4 else 0
+            band = 48 <= y <= 70
+            shutter = y >= 156 and (x % 64) >= 10 and (x % 64) <= 54
+            if band:
+                wbuf[idx : idx + 4] = bytes((38 + n, 94 + n, 148 + n, 255))
+            elif shutter:
+                s_line = 12 if (y % 12) < 3 else 0
+                wbuf[idx : idx + 4] = bytes((84 + n - s_line, 88 + n - s_line, 94 + n - s_line, 255))
+            else:
+                v = 138 + n - rib
+                wbuf[idx : idx + 4] = bytes((_clamp8(v), _clamp8(v + 2), _clamp8(v + 6), 255))
+    write_png_rgba(tex_dir / "c1_warehouse_d.png", ww, wh, wbuf)
+
 
 def _cross_point_local(sample: dict[str, Any], u_m: float, v_m: float) -> tuple[float, float, float]:
     p = sample["pos"]
@@ -1228,14 +1320,111 @@ def generate_prop_meshes(
     _add_prism(mb, 1.98, 2.22, 0.09, 0.09, 0.08, 0.08, "c1_delineator_orange", "c1_delineator_orange", None, cx=0.0, cy=1.3)
     write_prop_collada_dae(props_dir / "c1_roadwork_closed_set.dae", "c1_roadwork_closed_set", mb)
 
+    # 14) 東京スカイツリー風 634m ランドマークタワー (c1_skytree_tower.dae)
+    mb = mesh_builder_cls()
+    _add_prism(mb, 0.0, 90.0, 34.0, 34.0, 26.0, 26.0, "c1_tower_white", "c1_tower_white", "c1_bldg_roof")
+    _add_prism(mb, 90.0, 220.0, 26.0, 26.0, 17.5, 17.5, "c1_tower_white", "c1_tower_white", None)
+    _add_prism(mb, 220.0, 340.0, 17.5, 17.5, 12.0, 12.0, "c1_tower_white", "c1_tower_white", None)
+    _add_prism(mb, 340.0, 362.0, 21.0, 21.0, 21.0, 21.0, "c1_bldg_glass", "c1_lamp_emissive", "c1_tower_white")
+    _add_prism(mb, 362.0, 444.0, 11.5, 11.5, 9.0, 9.0, "c1_tower_white", "c1_tower_white", None)
+    _add_prism(mb, 444.0, 458.0, 15.0, 15.0, 15.0, 15.0, "c1_bldg_neon", "c1_lamp_emissive", "c1_tower_white")
+    _add_prism(mb, 458.0, 560.0, 5.5, 5.5, 3.0, 3.0, "c1_tower_white", "c1_tower_white", None)
+    _add_prism(mb, 560.0, 634.0, 2.5, 2.5, 0.6, 0.6, "c1_tower_red", "c1_tower_red", "c1_tower_red")
+    write_prop_collada_dae(props_dir / "c1_skytree_tower.dae", "c1_skytree_tower", mb)
+
+    # 15) 横浜ランドマークタワー風 296m 超高層 (c1_landmark_yokohama.dae)
+    mb = mesh_builder_cls()
+    _add_prism(mb, 0.0, 42.0, 28.0, 28.0, 26.0, 26.0, "c1_bldg_concrete", "c1_bldg_roof", None)
+    _add_prism(mb, 42.0, 165.0, 25.0, 25.0, 20.0, 20.0, "c1_bldg_glass", "c1_bldg_roof", None, uv_scale_u=1/24, uv_scale_v=1/24)
+    _add_prism(mb, 165.0, 275.0, 20.0, 20.0, 14.5, 14.5, "c1_bldg_concrete", "c1_bldg_roof", None, uv_scale_u=1/24, uv_scale_v=1/24)
+    _add_prism(mb, 275.0, 296.0, 13.0, 13.0, 10.0, 10.0, "c1_bldg_neon", "c1_lamp_emissive", "c1_bldg_roof")
+    write_prop_collada_dae(props_dir / "c1_landmark_yokohama.dae", "c1_landmark_yokohama", mb)
+
+    # 16) 大観覧車 (c1_ferris_wheel.dae: 直径94m、中心高さ56m)
+    mb = mesh_builder_cls()
+    for sx_sign in (-1.0, 1.0):
+        _add_slanted_beam(mb, (sx_sign * 7.5, -22.0, 0.0), (sx_sign * 5.2, 0.0, 56.0), 1.2, "c1_tower_white", half_width=1.2)
+        _add_slanted_beam(mb, (sx_sign * 7.5, 22.0, 0.0), (sx_sign * 5.2, 0.0, 56.0), 1.2, "c1_tower_white", half_width=1.2)
+    _add_prism(mb, 54.5, 57.5, 8.2, 1.5, 8.2, 1.5, "c1_viaduct_steel", "c1_viaduct_steel", "c1_viaduct_steel")
+    wheel_r = 46.0
+    n_sp = 12
+    for i in range(n_sp):
+        a0 = 2.0 * math.pi * i / n_sp
+        a1 = 2.0 * math.pi * (i + 1) / n_sp
+        p0 = (0.0, wheel_r * math.cos(a0), 56.0 + wheel_r * math.sin(a0))
+        p1 = (0.0, wheel_r * math.cos(a1), 56.0 + wheel_r * math.sin(a1))
+        _add_slanted_beam(mb, p0, p1, 0.9, "c1_bldg_neon", half_width=1.8)
+        _add_slanted_beam(mb, (0.0, 0.0, 56.0), p0, 0.35, "c1_tower_white", half_width=0.35)
+    write_prop_collada_dae(props_dir / "c1_ferris_wheel.dae", "c1_ferris_wheel", mb)
+
+    # 17) 港湾コンテナガントリークレーン (c1_port_crane.dae)
+    mb = mesh_builder_cls()
+    for lx in (-9.0, 9.0):
+        for ly in (-10.0, 10.0):
+            _add_prism(mb, 0.0, 44.0, 0.95, 0.95, 0.75, 0.75, "c1_tower_red", "c1_tower_red", "c1_tower_red", cx=lx, cy=ly)
+    _add_prism(mb, 24.0, 26.2, 11.5, 11.5, 11.5, 11.5, "c1_tower_white", "c1_tower_white", "c1_tower_white")
+    _add_prism(mb, 36.0, 39.0, 10.5, 36.0, 10.5, 36.0, "c1_tower_red", "c1_tower_white", "c1_tower_white", cy=12.0)
+    _add_slanted_beam(mb, (-8.5, 10.0, 44.0), (0.0, 0.0, 62.0), 0.75, "c1_tower_red", half_width=0.75)
+    _add_slanted_beam(mb, (8.5, 10.0, 44.0), (0.0, 0.0, 62.0), 0.75, "c1_tower_red", half_width=0.75)
+    _add_slanted_beam(mb, (0.0, 0.0, 62.0), (0.0, 42.0, 38.5), 0.55, "c1_tower_white", half_width=0.55)
+    _add_slanted_beam(mb, (0.0, 0.0, 62.0), (0.0, -22.0, 38.5), 0.55, "c1_tower_white", half_width=0.55)
+    write_prop_collada_dae(props_dir / "c1_port_crane.dae", "c1_port_crane", mb)
+
+    # 18) 東京湾コンテナ船 (c1_cargo_ship.dae: 長さ180m)
+    mb = mesh_builder_cls()
+    _add_prism(mb, 0.0, 4.5, 13.5, 86.0, 14.5, 92.0, "c1_tower_red", "c1_viaduct_steel", "c1_viaduct_steel")
+    _add_prism(mb, 4.5, 10.5, 14.5, 92.0, 14.0, 88.0, "c1_viaduct_steel", "c1_bldg_roof", "c1_viaduct_steel")
+    _add_prism(mb, 10.5, 32.0, 12.0, 10.0, 11.0, 9.0, "c1_tower_white", "c1_bldg_roof", None, cy=-64.0)
+    _add_prism(mb, 24.0, 29.0, 15.0, 4.5, 15.0, 4.5, "c1_bldg_glass", "c1_bldg_roof", None, cy=-60.0)
+    stack_mats = ("c1_tower_red", "c1_warehouse", "c1_sign_gantry", "c1_bldg_neon")
+    for k_y in range(-3, 5):
+        cy_s = k_y * 15.0 + 10.0
+        for kx, x_off in enumerate((-6.5, 0.0, 6.5)):
+            m_name = stack_mats[(k_y + kx) % len(stack_mats)]
+            _add_prism(mb, 10.5, 18.5 + ((k_y + kx) % 3) * 3.0, 2.8, 6.2, 2.8, 6.2, m_name, m_name, None, cx=x_off, cy=cy_s)
+    write_prop_collada_dae(props_dir / "c1_cargo_ship.dae", "c1_cargo_ship", mb)
+
+    # 19) 湾岸大型物流倉庫 (c1_warehouse_bay.dae)
+    mb = mesh_builder_cls()
+    _add_prism(mb, 0.0, 13.5, 32.0, 18.0, 32.0, 18.0, "c1_warehouse", "c1_bldg_roof", None, uv_scale_u=1/16, uv_scale_v=1/14)
+    _add_prism(mb, 13.5, 15.2, 18.0, 8.0, 18.0, 8.0, "c1_viaduct_steel", "c1_bldg_roof", None)
+    write_prop_collada_dae(props_dir / "c1_warehouse_bay.dae", "c1_warehouse_bay", mb)
+
+    # 20) 街路樹・公園樹木 (c1_street_tree.dae)
+    mb = mesh_builder_cls()
+    _add_prism(mb, 0.0, 3.6, 0.45, 0.45, 0.35, 0.35, "c1_bldg_base", None, None)
+    _add_prism(mb, 3.2, 7.6, 2.8, 2.8, 3.6, 3.6, "c1_greenery", "c1_greenery", "c1_greenery")
+    _add_prism(mb, 7.6, 10.5, 3.6, 3.6, 1.4, 1.4, "c1_greenery", "c1_greenery", None)
+    write_prop_collada_dae(props_dir / "c1_street_tree.dae", "c1_street_tree", mb)
+
+    # 21) 首都高LHシステム オービス門型ガントリ (c1_orbis_gantry.dae: 片側2〜3車線オーバーヘッド)
+    mb = mesh_builder_cls()
+    # 左路肩支持柱 (-5.2m) & 片持ちオーバーヘッド桁 (x=-5.2..+4.2, z=6.1m)
+    _add_prism(mb, 0.0, 6.45, 0.24, 0.24, 0.22, 0.22, "c1_viaduct_steel", "c1_viaduct_steel", None, cx=-5.15)
+    _add_prism(mb, 5.95, 6.45, 4.9, 0.26, 4.9, 0.26, "c1_viaduct_steel", "c1_viaduct_steel", "c1_viaduct_steel", cx=-0.5)
+    for cam_x in (-1.9, 1.9):
+        _add_prism(mb, 5.35, 5.95, 0.28, 0.45, 0.28, 0.45, "c1_tower_white", "c1_tower_white", "c1_bldg_base", cx=cam_x, cy=0.05)
+        _add_prism(mb, 5.38, 5.88, 0.24, 0.04, 0.24, 0.04, "c1_orbis_lens", "c1_viaduct_steel", "c1_viaduct_steel", cx=cam_x, cy=-0.42, side_uv_full=True)
+    # 中央赤外線ストロボ発光ボックス (z=5.3..5.9)
+    _add_prism(mb, 5.35, 5.90, 0.42, 0.36, 0.42, 0.36, "c1_viaduct_steel", "c1_viaduct_steel", "c1_bldg_base", cx=0.0, cy=0.0)
+    _add_prism(mb, 5.40, 5.85, 0.36, 0.04, 0.36, 0.04, "c1_orbis_lens", None, None, cx=0.0, cy=-0.38, side_uv_full=True)
+    write_prop_collada_dae(props_dir / "c1_orbis_gantry.dae", "c1_orbis_gantry", mb)
+
+    # 22) オービス手前予告警告看板 (c1_orbis_warn_sign.dae)
+    mb = mesh_builder_cls()
+    _add_prism(mb, 0.0, 3.85, 0.08, 0.08, 0.08, 0.08, "c1_viaduct_steel", "c1_viaduct_steel", None, cx=0.0)
+    _add_prism(mb, 2.35, 3.95, 0.85, 0.05, 0.85, 0.05, "c1_orbis_warn", "c1_viaduct_steel", "c1_viaduct_steel", cx=0.0, cy=-0.04, side_uv_full=True)
+    write_prop_collada_dae(props_dir / "c1_orbis_warn_sign.dae", "c1_orbis_warn_sign", mb)
+
 
 def build_environment_scenery_objects(
     origin_lat: float,
     origin_lon: float,
     latlon_to_local_xy: Callable[[float, float, float, float], tuple[float, float]],
     deterministic_uuid: Callable[[str], str],
+    avoid_pts_2d: list[tuple[float, float]] | None = None,
 ) -> list[dict[str, Any]]:
-    """東京地面・芝公園333mランドマークタワー・皇居緑地ブロックを Environment 配下に生成する。"""
+    """東京・横浜地面、スカイツリー/東京タワー/横浜ランドマーク/大観覧車、新宿・丸の内/湾岸スカイライン、港湾クレーン/貨物船を Environment 配下に生成する。"""
     objs: list[dict[str, Any]] = [
         {
             "name": "c1_tokyo_ground_plane",
@@ -1251,25 +1440,130 @@ def build_environment_scenery_objects(
         }
     ]
 
+    avoid_grid: dict[tuple[int, int], list[tuple[float, float]]] = {}
+    for rx, ry in (avoid_pts_2d or ()):
+        avoid_grid.setdefault((int(math.floor(rx / 40.0)), int(math.floor(ry / 40.0))), []).append((rx, ry))
+
+    def _is_clear(bx: float, by: float, safe_r: float) -> bool:
+        if not avoid_grid:
+            return True
+        r2 = safe_r * safe_r
+        cx0, cy0 = int(math.floor(bx / 40.0)), int(math.floor(by / 40.0))
+        rad_cells = max(1, int(math.ceil(safe_r / 40.0)))
+        for gx in range(cx0 - rad_cells, cx0 + rad_cells + 1):
+            for gy in range(cy0 - rad_cells, cy0 + rad_cells + 1):
+                for rx, ry in avoid_grid.get((gx, gy), ()):
+                    dx, dy = bx - rx, by - ry
+                    if dx * dx + dy * dy < r2:
+                        return False
+        return True
+
+    def _add_env_prop(
+        name: str, shape: str, wx: float, wy: float, wz: float, yaw_deg: float,
+        scale: tuple[float, float, float] = (1.0, 1.0, 1.0), safe_r: float = 0.0,
+    ) -> None:
+        if safe_r > 0.0 and not _is_clear(wx, wy, safe_r):
+            return
+        ang = math.radians(yaw_deg)
+        ca, sa = round(math.cos(ang), 6), round(math.sin(ang), 6)
+        objs.append({
+            "name": name,
+            "class": "TSStatic",
+            "persistentId": deterministic_uuid(f"env:{name}"),
+            "__parent": "Environment",
+            "position": [round(wx, 2), round(wy, 2), round(wz, 2)],
+            "rotationMatrix": [ca, -sa, 0, sa, ca, 0, 0, 0, 1],
+            "scale": [round(scale[0], 3), round(scale[1], 3), round(scale[2], 3)],
+            "shapeName": f"/levels/c1_loop_jp/art/shapes/props/{shape}.dae",
+            "collisionType": "None",
+            "decalType": "None",
+        })
+
+    # 主要ランドマーク (芝公園タワー・東京スカイツリー・横浜ランドマーク・3大観覧車)
     tx, ty = latlon_to_local_xy(35.6586, 139.7454, origin_lat, origin_lon)
-    objs.append({
-        "name": "c1_tokyo_landmark_tower",
-        "class": "TSStatic",
-        "persistentId": deterministic_uuid("env:c1_tokyo_landmark_tower"),
-        "__parent": "Environment",
-        "position": [round(tx, 3), round(ty, 3), -5.5],
-        "rotationMatrix": [1, 0, 0, 0, 1, 0, 0, 0, 1],
-        "scale": [1, 1, 1],
-        "shapeName": "/levels/c1_loop_jp/art/shapes/props/c1_tokyo_landmark_tower.dae",
-        "collisionType": "None",
-        "decalType": "None",
-    })
+    _add_env_prop("c1_tokyo_landmark_tower", "c1_tokyo_landmark_tower", tx, ty, -5.5, 0.0)
+    sx, sy = latlon_to_local_xy(35.7101, 139.8107, origin_lat, origin_lon)
+    _add_env_prop("c1_skytree_tower", "c1_skytree_tower", sx, sy, -5.5, 0.0, safe_r=55.0)
+    yx, yy = latlon_to_local_xy(35.4549, 139.6314, origin_lat, origin_lon)
+    _add_env_prop("c1_landmark_yokohama", "c1_landmark_yokohama", yx, yy, -5.5, 25.0, safe_r=48.0)
+
+    for fw_name, flat, flon, fyaw in (
+        ("c1_ferris_minatomirai", 35.4553, 139.6368, 35.0),
+        ("c1_ferris_kasai", 35.6435, 139.8595, 15.0),
+        ("c1_ferris_odaiba", 35.6263, 139.7824, 90.0),
+    ):
+        fx, fy = latlon_to_local_xy(flat, flon, origin_lat, origin_lon)
+        _add_env_prop(fw_name, "c1_ferris_wheel", fx, fy, -5.5, fyaw, safe_r=45.0)
+
+    # 都心・副都心スカイライン超高層クラスタ (西新宿・丸の内/大手町・品川・汐留/六本木・みなとみらい・お台場/有明)
+    skyline_clusters = [
+        ("shinjuku", 35.6896, 139.6917, 420.0, 20, (1.1, 2.2)),
+        ("marunouchi", 35.6812, 139.7650, 480.0, 20, (1.0, 1.9)),
+        ("roppongi_shiodome", 35.6615, 139.7350, 520.0, 18, (0.95, 1.85)),
+        ("shinagawa", 35.6284, 139.7405, 450.0, 16, (0.9, 1.6)),
+        ("minatomirai", 35.4570, 139.6335, 500.0, 18, (0.95, 1.75)),
+        ("odaiba_ariake", 35.6290, 139.7810, 620.0, 16, (0.8, 1.45)),
+    ]
+    sky_shapes = ("bldg_tower_01", "bldg_glass_01", "bldg_concrete_01", "bldg_commercial_01")
+    for cname, clat, clon, rad_m, cnt, z_rng in skyline_clusters:
+        cx_c, cy_c = latlon_to_local_xy(clat, clon, origin_lat, origin_lon)
+        for i in range(cnt):
+            h = _hash_u32(i + 17, len(cname) * 31, 701)
+            r_dist = 70.0 + ((h % 1000) / 1000.0) * rad_m
+            ang = ((h >> 10) % 360) * math.pi / 180.0
+            bx = cx_c + r_dist * math.cos(ang)
+            by = cy_c + r_dist * math.sin(ang)
+            shp = sky_shapes[(h >> 20) % len(sky_shapes)]
+            sz = z_rng[0] + (((h >> 14) % 100) / 100.0) * (z_rng[1] - z_rng[0])
+            sc_xy = 1.05 + ((h >> 6) % 5) * 0.15
+            _add_env_prop(f"sky_{cname}_{i:02d}", shp, bx, by, -5.5, float((h >> 3) % 180), (sc_xy, sc_xy, sz), safe_r=44.0)
+
+    # 港湾ガントリークレーン列＆物流倉庫群 (大井埠頭・青海埠頭・大黒埠頭・本牧埠頭)
+    port_zones = [
+        ("oi_terminal", 35.5950, 139.7660, 0.0, 7, 145.0, 55.0),
+        ("aomi_terminal", 35.6160, 139.7765, 90.0, 6, 150.0, -55.0),
+        ("daikoku_pier", 35.4580, 139.6835, 30.0, 6, 150.0, -60.0),
+        ("honmoku_pier", 35.4320, 139.6690, -25.0, 6, 145.0, 60.0),
+    ]
+    for pz_name, plat, plon, yaw_d, count, pitch, wh_off in port_zones:
+        px, py = latlon_to_local_xy(plat, plon, origin_lat, origin_lon)
+        rad_yaw = math.radians(yaw_d)
+        tx_dir, ty_dir = math.cos(rad_yaw), math.sin(rad_yaw)
+        nx_dir, ny_dir = -ty_dir, tx_dir
+        for k in range(count):
+            off = (k - count * 0.5) * pitch
+            gx = px + off * tx_dir
+            gy = py + off * ty_dir
+            _add_env_prop(f"crane_{pz_name}_{k:02d}", "c1_port_crane", gx, gy, -5.5, yaw_d, safe_r=38.0)
+            if k % 2 == 0:
+                wx_w = gx + wh_off * nx_dir
+                wy_w = gy + wh_off * ny_dir
+                _add_env_prop(f"wh_{pz_name}_{k:02d}", "c1_warehouse_bay", wx_w, wy_w, -5.5, yaw_d, (1.1, 1.1, 1.0), safe_r=46.0)
+
+    # 東京湾・横浜港 コンテナ船 (レインボー・羽田沖・鶴見・ベイブリッジ航路沿い, 海面 z=-5.5)
+    ship_coords = [
+        (35.6225, 139.7565, 110.0), (35.6140, 139.7920, 145.0),
+        (35.5880, 139.7860, 15.0), (35.5650, 139.8050, 20.0),
+        (35.5350, 139.8120, -15.0), (35.5020, 139.7780, 45.0),
+        (35.4750, 139.7260, 60.0), (35.4620, 139.6980, -70.0),
+        (35.4460, 139.6850, 35.0), (35.4380, 139.6540, 80.0),
+        (35.4720, 139.6620, 15.0), (35.6350, 139.8320, -30.0),
+    ]
+    for si, (slat, slon, syaw) in enumerate(ship_coords):
+        shx, shy = latlon_to_local_xy(slat, slon, origin_lat, origin_lon)
+        _add_env_prop(f"bay_ship_{si:02d}", "c1_cargo_ship", shx, shy, -5.5, syaw, safe_r=55.0)
+
+    # 羽田空港ターミナル＆管制塔シルエット
+    hx, hy = latlon_to_local_xy(35.5494, 139.7798, origin_lat, origin_lon)
+    _add_env_prop("haneda_terminal_t1", "c1_warehouse_bay", hx - 160.0, hy, -5.5, 18.0, (2.6, 1.5, 1.4), safe_r=65.0)
+    _add_env_prop("haneda_terminal_t2", "c1_warehouse_bay", hx + 180.0, hy - 80.0, -5.5, 18.0, (2.6, 1.5, 1.4), safe_r=65.0)
+    _add_env_prop("haneda_atc_tower", "bldg_tower_01", hx, hy + 120.0, -5.5, 0.0, (0.65, 0.65, 0.95), safe_r=45.0)
 
     pal_cx, pal_cy = latlon_to_local_xy(35.6852, 139.7528, origin_lat, origin_lon)
-    for gx in range(-520, 440, 175):
-        for gy in range(-420, 580, 175):
+    for gx in range(-520, 440, 145):
+        for gy in range(-420, 580, 145):
             h = _hash_u32(gx + 1000, gy + 1000, 404)
-            if h % 5 == 0:
+            if h % 6 == 0:
                 continue
             jx = pal_cx + gx + ((h % 51) - 25)
             jy = pal_cy + gy + (((h >> 6) % 51) - 25)
@@ -1361,7 +1655,7 @@ def build_sector_scenery_objects(
     light_stride = 8 if is_urban else 12
     gantry_stride = 60 if is_urban else 90
     pier_stride = 5 if is_urban else 6
-    bldg_stride = 3 if is_urban else 9
+    bldg_stride = 2 if is_urban else 4
     gantry_scale_x = round(half_w / 10.5, 4)
     pal_cx, pal_cy = palace_center_xy
 
@@ -1379,6 +1673,8 @@ def build_sector_scenery_objects(
         ("bldg_commercial_01", 18.0, 18.0, 30.0),
         ("bldg_mid_01", 16.0, 16.0, 24.0),
         ("bldg_tower_01", 26.0, 26.0, 94.0),
+        ("c1_warehouse_bay", 32.0, 18.0, 15.0),
+        ("c1_street_tree", 4.0, 4.0, 10.5),
     ]
 
     for idx in seg_indices:
@@ -1602,13 +1898,13 @@ def build_sector_scenery_objects(
                 "decalType": "None",
             })
 
-        # 5) 沿道都心ビル群 (全道路点との干渉回避・水域/皇居除外付き)
+        # 5) 沿道都心ビル・倉庫・街路樹群 (全道路点との干渉回避・水域/皇居除外付き)
         if idx % bldg_stride == 0 and struct_type != "bridge":
-            row_offsets = (37.0, 72.0) if is_urban else (44.0,)
+            row_offsets = (36.0, 68.0, 108.0) if is_urban else (42.0, 82.0)
             for side in (-1.0, 1.0):
                 for row_i, base_off in enumerate(row_offsets):
                     h = _hash_u32(idx, int(side + 2), row_i + 17)
-                    if (h % 10) < (2 if is_urban else 3):
+                    if (h % 10) < (1 if is_urban else 2):
                         continue
 
                     lat_off = side * (base_off + (half_w - 10.5) + (h % 13))
@@ -1647,19 +1943,32 @@ def build_sector_scenery_objects(
                     else:
                         if roll < 12 and row_i == 1:
                             b_idx = 4
-                        elif roll < 45:
+                        elif roll < 26 and row_i == 0:
+                            b_idx = 6
+                        elif roll < 44 and row_i >= 1:
+                            b_idx = 5
+                        elif roll < 64:
                             b_idx = 0
-                        elif roll < 75:
+                        elif roll < 82:
                             b_idx = 1
                         else:
                             b_idx = 3
 
                     b_name, bw, bd, _bh = bldg_catalog[b_idx]
-                    sx = 0.8 + ((h >> 12) % 7) * 0.1
-                    sy = 0.8 + ((h >> 15) % 7) * 0.1
-                    sz = 0.75 + ((h >> 18) % 10) * 0.08
-                    if b_idx == 4:
-                        sz = 0.75 + ((h >> 18) % 8) * 0.12
+                    if b_idx == 6:
+                        sx = 1.1 + ((h >> 12) % 5) * 0.15
+                        sy = sx
+                        sz = 1.0 + ((h >> 18) % 5) * 0.15
+                    else:
+                        sx = 0.8 + ((h >> 12) % 7) * 0.1
+                        sy = 0.8 + ((h >> 15) % 7) * 0.1
+                        sz = 0.75 + ((h >> 18) % 10) * 0.08
+                        if b_idx == 4:
+                            sz = 0.75 + ((h >> 18) % 8) * 0.12
+                        elif b_idx == 5:
+                            sx = 0.75 + ((h >> 12) % 5) * 0.1
+                            sy = 0.75 + ((h >> 15) % 5) * 0.1
+                            sz = 0.85 + ((h >> 18) % 4) * 0.12
 
                     footprint_rad = 0.5 * math.hypot(bw * sx, bd * sy)
                     safe_dist = max(17.5, half_w + 6.0) + footprint_rad
